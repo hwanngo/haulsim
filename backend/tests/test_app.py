@@ -1,0 +1,188 @@
+"""
+Tests for app.py audit fixes:
+
+  C1 - import-path DB usage wrapped in try/finally so connection always closes
+  H3 - cursors opened with `with connection.cursor()` so they always close
+  M1 - user-supplied output_base_name run through secure_filename at API boundary
+  M5 - DB-unavailable during the IMPORT path is a loud error, not a silent fallback
+"""
+import os
+import sys
+import unittest
+from unittest import mock
+
+BACKEND_DIR = os.path.join(os.path.dirname(__file__), "..")
+sys.path.insert(0, BACKEND_DIR)
+# app.py imports as `backend.*`, so the repo root must also be importable.
+sys.path.insert(0, os.path.normpath(os.path.join(BACKEND_DIR, "..")))
+
+import app as app_module  # noqa: E402
+
+
+class FakeCursor:
+    """Cursor that records close() and supports the context-manager protocol."""
+
+    def __init__(self, raise_on_execute=False):
+        self.closed = False
+        self.entered = False
+        self.exited = False
+        self.raise_on_execute = raise_on_execute
+
+    def __enter__(self):
+        self.entered = True
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.exited = True
+        self.close()
+        return False
+
+    def execute(self, *args, **kwargs):
+        if self.raise_on_execute:
+            raise RuntimeError("boom during execute")
+
+    def fetchall(self):
+        return []
+
+    def close(self):
+        self.closed = True
+
+
+class FakeConnection:
+    """Connection that records close() and hands out a FakeCursor."""
+
+    def __init__(self, cursor=None):
+        self.closed = False
+        self._cursor = cursor or FakeCursor()
+
+    def cursor(self):
+        return self._cursor
+
+    def close(self):
+        self.closed = True
+
+
+class TestC1ConnectionClosed(unittest.TestCase):
+    def test_connection_closed_on_cursor_exception(self):
+        """C1/H3: an exception mid-query must still close connection AND cursor."""
+        cur = FakeCursor(raise_on_execute=True)
+        conn = FakeConnection(cursor=cur)
+
+        with mock.patch.object(app_module, "get_connection", return_value=conn):
+            # An IP set is required to reach cursor.execute().
+            telemetry = [("10.0.0.1", 100, 1.0, 2.0)]
+            with mock.patch.object(
+                app_module, "convert_imported_records_to_telemetry",
+                return_value=telemetry,
+            ), mock.patch.object(
+                app_module, "extract_zones_from_import",
+                return_value=([], []),
+            ), mock.patch.object(
+                app_module, "load_machine_templates", return_value={},
+            ), mock.patch.object(
+                app_module, "load_machines_list", return_value={},
+            ), mock.patch.object(
+                app_module, "process_site", return_value=None,
+            ):
+                app_module.process_import_and_export(
+                    site_name="S",
+                    parse_result={},
+                    records=[],
+                    config={},
+                    output_base_name="base",
+                )
+
+        self.assertTrue(conn.closed, "connection.close() must be called on exception")
+        self.assertTrue(cur.closed, "cursor.close() must be called on exception (H3)")
+
+
+class TestM5DbUnavailable(unittest.TestCase):
+    def test_db_unavailable_is_error(self):
+        """M5: get_connection() returning None during import => error status."""
+        captured = {}
+
+        def fake_set_import_status(name, status, *a, **k):
+            captured.setdefault("statuses", []).append(status)
+
+        with mock.patch.object(app_module, "get_connection", return_value=None), \
+                mock.patch.object(
+                    app_module, "convert_imported_records_to_telemetry",
+                    return_value=[("10.0.0.1", 100, 1.0, 2.0)],
+                ), \
+                mock.patch.object(
+                    app_module, "extract_zones_from_import",
+                    return_value=([], []),
+                ), \
+                mock.patch.object(
+                    app_module, "set_import_status",
+                    side_effect=fake_set_import_status,
+                ), \
+                mock.patch.object(app_module, "process_site") as mock_process:
+            app_module.process_import_and_export(
+                site_name="S",
+                parse_result={},
+                records=[],
+                config={},
+                output_base_name="base",
+            )
+
+        self.assertIn("error", captured.get("statuses", []),
+                      "DB unavailable during import must set an error status")
+        mock_process.assert_not_called()
+
+
+class TestM1SecureFilename(unittest.TestCase):
+    def test_output_base_name_sanitized(self):
+        """M1: traversal-style output_base_name is sanitized via secure_filename."""
+        from litestar.testing import TestClient
+
+        captured = {}
+
+        def fake_thread(target=None, args=(), **kwargs):
+            # args order: (site_name, parse_result, records, config,
+            #              output_base_name, ...)
+            captured["output_base_name"] = args[4]
+
+            class _T:
+                daemon = True
+
+                def start(self):
+                    pass
+
+            return _T()
+
+        import io as _io
+        import zipfile as _zip
+
+        buf = _io.BytesIO()
+        with _zip.ZipFile(buf, "w") as zf:
+            zf.writestr("f0.dat", b"x")
+        buf.seek(0)
+
+        with mock.patch.object(app_module, "parse_gateway_files",
+                               return_value={"ok": True}), \
+                mock.patch.object(app_module, "process_parser_output",
+                                  return_value=[{"a": 1}]), \
+                mock.patch.object(app_module.threading, "Thread",
+                                  side_effect=fake_thread), \
+                mock.patch.object(app_module.os.path, "exists",
+                                  return_value=True):
+            with TestClient(app=app_module.app) as client:
+                resp = client.post(
+                    "/api/import",
+                    data={
+                        "output_base_name": "../../../etc/passwd",
+                        "export": "true",
+                    },
+                    files={"files": ("data.zip", buf, "application/zip")},
+                )
+
+        self.assertEqual(resp.status_code, 202, resp.text)
+        name = captured.get("output_base_name", "")
+        self.assertNotIn("..", name)
+        self.assertNotIn("/", name)
+        self.assertNotIn("\\", name)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,29 @@
+[project]
+name = "amt-cycle-productivity-backend"
+version = "1.0.0"
+description = "Litestar API for the AMT Cycle Workbench (telemetry -> simulation files)"
+requires-python = ">=3.14"
+dependencies = [
+    "werkzeug",
+    "python-dotenv",
+    "scikit-learn",
+    "numpy",
+    "shapely",
+    "tqdm",
+    "duckdb>=1.5.4",
+    "msgspec>=0.21.1",
+    "polars>=1.42.0",
+    "litestar>=2.24.0",
+    "granian>=2.7.7",
+    "openpyxl>=3.1.5",
+]
+
+[dependency-groups]
+dev = [
+    "pytest",
+]
+
+# The backend is run as a script (uv run python app.py), not built/installed as a
+# package, so uv should not try to build the local source tree.
+[tool.uv]
+package = false
