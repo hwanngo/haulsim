@@ -113,5 +113,25 @@ class TestDesPerZoneRefs(unittest.TestCase):
         self.assertEqual(lz[2]["material"], ["iron_ore_2100"])
 
 
+class TestSchedulePerZone(unittest.TestCase):
+    def test_schedule_entry_carries_its_zone_material(self):
+        from scripts.simgen.operations import create_material_schedule_from_trips
+
+        trips_by_machine = {
+            10: [{"load_zone_name": "Load zone 1", "dump_zone_name": "Dump zone 1"}],
+            20: [{"load_zone_name": "Load zone 2", "dump_zone_name": "Dump zone 1"}],
+        }
+        zmap = {"Load zone 1": ("copper_ore", 1600.0), "Load zone 2": ("iron_ore", 2100.0)}
+        data = create_material_schedule_from_trips(
+            trips_by_machine,
+            machine_id_to_hauler_group={10: 1, 20: 2},
+            default_material="copper_ore", default_density=1600.0,
+            zone_material_map=zmap,
+        )
+        by_lz = {d["load_zone"]: d for d in data}
+        self.assertEqual((by_lz["Load zone 1"]["material"], by_lz["Load zone 1"]["density"]), ("copper_ore", 1600.0))
+        self.assertEqual((by_lz["Load zone 2"]["material"], by_lz["Load zone 2"]["density"]), ("iron_ore", 2100.0))
+
+
 if __name__ == "__main__":
     unittest.main()
