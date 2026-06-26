@@ -272,6 +272,7 @@ def create_model(
     coordinates_in_meters: bool = False,
     material: str = DEFAULT_MATERIAL,
     density: float = DEFAULT_MATERIAL_DENSITY,
+    zone_material_map: Optional[Dict[str, Tuple[str, float]]] = None,
 ) -> Dict:
     """
     Create complete model structure with full settings.
@@ -593,6 +594,7 @@ def create_model(
             scheduling_method="grouped_assignment",
             material=material,
             density=density,
+            zone_material_map=zone_material_map,
         ),
         "cameraPosition": {"x": 0, "y": 1000, "z": 0},
         "controlTarget": {"x": 0, "y": 0, "z": 0},
@@ -778,6 +780,7 @@ def create_model(
             scheduling_method="grouped_assignment",
             material=material,
             density=density,
+            zone_material_map=zone_material_map,
         )
 
     # Build loaders list from load_zones (one loader per load_zone)

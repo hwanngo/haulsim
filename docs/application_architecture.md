@@ -716,6 +716,12 @@ Known open items, with why each is deferred:
    covered by the export-config validation guard. The open question is whether to
    **remove them** (they are superseded) or **validate them if retained**; decide in a
    future config-cleanup pass, not piecemeal.
+7. **Cross-reload zone-discovery persistence** — per-load-zone material (Stream G)
+   surfaces a site's detected load zones to the frontend via the export-complete event,
+   held in session state. The list is lost on a page reload before re-exporting (one
+   re-export rediscovers it — the refine-and-re-export loop). Persisting last-export
+   zones per site (via the E job_store + a read-only GET) was deliberately deferred;
+   revisit only if the loop proves annoying in practice.
 
 Longer-horizon, platform-level directions (auth/RBAC, audit logging, batch/parallel
 processing, WebSocket status, additional export formats, richer analytics) live in

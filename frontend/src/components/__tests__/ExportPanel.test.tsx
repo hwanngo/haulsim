@@ -14,7 +14,11 @@ function renderWithChakra(ui: ReactElement) {
   return render(<ChakraProvider value={defaultSystem}>{ui}</ChakraProvider>)
 }
 
-// A minimal EventSource stub that never fires events (prevents real SSE).
+// A minimal EventSource stub that never fires events on its own (prevents real
+// SSE). Tests can grab the last-constructed instance via `lastEventSource` and
+// drive a `message` event through `onmessage` to simulate server progress.
+let lastEventSource: MockEventSource | null = null
+
 class MockEventSource {
   static CONNECTING = 0
   static OPEN = 1
@@ -22,8 +26,15 @@ class MockEventSource {
   readyState = MockEventSource.CONNECTING
   onmessage: ((e: MessageEvent) => void) | null = null
   onerror: (() => void) | null = null
+  constructor() {
+    lastEventSource = this
+  }
   close() {
     this.readyState = MockEventSource.CLOSED
+  }
+  // Test helper: dispatch a server SSE payload to the component's handler.
+  emit(payload: unknown) {
+    this.onmessage?.({ data: JSON.stringify(payload) } as MessageEvent)
   }
 }
 
@@ -33,6 +44,7 @@ class MockEventSource {
 
 beforeEach(() => {
   vi.restoreAllMocks()
+  lastEventSource = null
   // Prevent any real SSE connection.
   vi.stubGlobal('EventSource', MockEventSource)
 })
@@ -214,5 +226,65 @@ describe('ExportPanel', () => {
     await user.clear(limit)
     await user.tab()
     expect(limit).toHaveValue(100000)
+  })
+
+  it('shows per-zone material selects after a completed export', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input: RequestInfo | URL) => {
+      const u = String(input)
+      if (u.includes('/api/sites')) {
+        return Promise.resolve(new Response(JSON.stringify({
+          sites: [{ site_name: 'S1', site_short: 'S', site_id: 1 }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+      }
+      if (u.includes('/api/materials')) {
+        return Promise.resolve(new Response(JSON.stringify({
+          materials: [
+            { name: 'copper_ore', display_name: 'Copper Ore' },
+            { name: 'iron_ore', display_name: 'Iron Ore' },
+          ],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+      }
+      if (u.includes('/api/export')) {
+        // POST /api/export → 202 Accepted; the panel then opens an EventSource.
+        return Promise.resolve(new Response('{}', { status: 202 }))
+      }
+      return Promise.reject(new Error(`Unexpected fetch: ${u}`))
+    })
+
+    const user = userEvent.setup()
+    renderWithChakra(<ExportPanel />)
+
+    // Wait for both dropdowns to load, then start the export.
+    await waitFor(() => {
+      expect(screen.getByRole('combobox', { name: /select material/i })).toBeInTheDocument()
+    })
+    await user.click(screen.getByRole('button', { name: /Start Export/i }))
+
+    // The POST opens the (mock) EventSource; drive a completed event with zones.
+    await waitFor(() => expect(lastEventSource).not.toBeNull())
+    lastEventSource!.emit({
+      status: 'completed',
+      progress: 100,
+      message: 'done',
+      files: {},
+      load_zones: [
+        { id: 1, name: 'Load zone 1', hint: { x: 10, y: 20, z: 0 } },
+        { id: 2, name: 'Load zone 2', hint: null },
+      ],
+    })
+
+    // (a) The per-zone section appears showing both zone labels.
+    await waitFor(() => {
+      expect(screen.getByText('Load zone 1')).toBeInTheDocument()
+    })
+    expect(screen.getByText('Load zone 2')).toBeInTheDocument()
+    // The hint for the first zone renders a short coordinate label.
+    expect(screen.getByText('(10, 20)')).toBeInTheDocument()
+
+    // (b) Each per-zone select defaults to the site-wide material (copper_ore).
+    const zone1 = screen.getByRole('combobox', { name: /Material for Load zone 1/i }) as HTMLSelectElement
+    const zone2 = screen.getByRole('combobox', { name: /Material for Load zone 2/i }) as HTMLSelectElement
+    expect(zone1.value).toBe('copper_ore')
+    expect(zone2.value).toBe('copper_ore')
   })
 })

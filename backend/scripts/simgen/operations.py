@@ -23,6 +23,13 @@ __all__ = [
 ]
 
 
+def _resolve_item_material(lz_name, zone_material_map, default_material, default_density):
+    """Per-zone (material, density) for a schedule item, falling back to the default."""
+    if zone_material_map and lz_name in zone_material_map:
+        return zone_material_map[lz_name]
+    return default_material, default_density
+
+
 def build_machine_id_to_hauler_group(
     machines: Dict[int, Dict],
     machines_with_events: Optional[Dict] = None,
@@ -219,6 +226,7 @@ def create_material_schedule_from_trips(
     dump_zones: List[Dict] = None,
     default_density: float = DEFAULT_MATERIAL_DENSITY,
     default_material: str = "Ore",
+    zone_material_map: Optional[Dict[str, Tuple[str, float]]] = None,
 ) -> List[Dict]:
     """
     Create material schedule data from analyzed hauler trips.
@@ -312,14 +320,15 @@ def create_material_schedule_from_trips(
 
         group_assigned[group_id] = current_assigned + num_haulers
 
+        _mat, _den = _resolve_item_material(lz_name, zone_material_map, default_material, default_density)
         item = {
             "id": len(material_data) + 1,
             "load_zone": lz_name,
             "dump_zone": dz_name,
             "route": "",
             "auto_generate_route": True,
-            "material": default_material,
-            "density": default_density,
+            "material": _mat,
+            "density": _den,
             "num_of_hauler": num_haulers,
             "assigned_machine_type": "Hauler",
             "multiple_routes": False,
@@ -340,6 +349,7 @@ def create_material_schedule_data(
     machine_id_to_hauler_group: Dict[int, int] = None,
     default_density: float = DEFAULT_MATERIAL_DENSITY,
     default_material: str = "Ore",
+    zone_material_map: Optional[Dict[str, Tuple[str, float]]] = None,
 ) -> List[Dict]:
     """
     Create material schedule data based on actual telemetry trips or routes.
@@ -377,6 +387,7 @@ def create_material_schedule_data(
                 dump_zones=dump_zones,
                 default_density=default_density,
                 default_material=default_material,
+                zone_material_map=zone_material_map,
             )
 
     # Fallback: generate from routes
@@ -423,14 +434,15 @@ def create_material_schedule_data(
             # No hauler capacity left, skip this route
             continue
 
+        _mat, _den = _resolve_item_material(lz_name, zone_material_map, default_material, default_density)
         item = {
             "id": len(material_data) + 1,
             "load_zone": lz_name,
             "dump_zone": dz_name,
             "route": "",
             "auto_generate_route": True,
-            "material": default_material,
-            "density": default_density,
+            "material": _mat,
+            "density": _den,
             "num_of_hauler": num_haulers,
             "assigned_machine_type": "Hauler",
             "multiple_routes": False,
@@ -453,6 +465,7 @@ def create_operations_structure(
     scheduling_method: str = "grouped_assignment",
     material: str = DEFAULT_MATERIAL,
     density: float = DEFAULT_MATERIAL_DENSITY,
+    zone_material_map: Optional[Dict[str, Tuple[str, float]]] = None,
 ) -> Dict:
     """
     Create the complete operations structure with material schedules.
@@ -478,6 +491,7 @@ def create_operations_structure(
         machine_id_to_hauler_group=machine_id_to_hauler_group,
         default_material=material,
         default_density=density,
+        zone_material_map=zone_material_map,
     )
 
     return {

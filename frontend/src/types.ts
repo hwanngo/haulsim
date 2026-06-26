@@ -58,6 +58,13 @@ export const materialSchema = z.object({ name: z.string(), display_name: z.strin
 export const materialsResponseSchema = z.object({ materials: z.array(materialSchema) })
 export type Material = z.infer<typeof materialSchema>
 
+export const loadZoneSummarySchema = z.object({
+  id: z.number(),
+  name: z.string(),
+  hint: z.object({ x: z.number(), y: z.number(), z: z.number() }).nullable().optional(),
+})
+export type LoadZoneSummary = z.infer<typeof loadZoneSummarySchema>
+
 export const exportConfigSchema = z.object({
   limit: z.number(),
   sample_interval: z.number(),
@@ -68,6 +75,7 @@ export const exportConfigSchema = z.object({
   zone_min_stops: z.number(),
   sim_time: z.number(),
   material: z.string().optional(),
+  zone_materials: z.record(z.string(), z.string()).optional(),
 })
 export type ExportConfig = z.infer<typeof exportConfigSchema>
 
@@ -76,5 +84,6 @@ export const exportEventSchema = z.object({
   progress: z.number(),
   message: z.string(),
   files: exportFilesSchema,
+  load_zones: z.array(loadZoneSummarySchema).optional(),
 })
 export type ExportEvent = z.infer<typeof exportEventSchema>

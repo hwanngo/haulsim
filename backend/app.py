@@ -18,13 +18,14 @@ import io
 import os
 import sys
 import json
+import gzip
 import asyncio
 import threading
 import time
 import zipfile
 import shutil
 import tempfile
-from typing import Annotated, Dict, List, Any
+from typing import Annotated, Dict, List, Any, Optional
 from queue import Queue, Empty
 
 from litestar import Litestar, Request, Response, get, post
@@ -127,6 +128,97 @@ def _resolve_material(raw):
     return material, None
 
 
+def _validate_zone_materials(raw):
+    """Validate a zone_materials map's VALUES against the materials catalog.
+
+    Returns (zone_materials_or_None, error_response). Keys are coerced to int;
+    each value must be a known material name when the catalog is loaded. Unknown
+    value -> (None, 400). Keys are NOT checked against detected zones (zones are
+    unknown until the job runs) — an unmatched key is handled at runtime as
+    warn + site default.
+    """
+    if not raw:
+        return None, None
+    if not isinstance(raw, dict):
+        return None, _json({"error": "Invalid config: zone_materials must be an object"}, 400)
+    resolved = {}
+    for k, v in raw.items():
+        try:
+            zid = int(k)
+        except (TypeError, ValueError):
+            return None, _json({"error": f"Invalid config: zone_materials key '{k}' must be an integer zone id"}, 400)
+        if MATERIALS:
+            try:
+                v = validate_material_name(v, MATERIALS)
+            except ValueError as e:
+                return None, _json({"error": str(e)}, 400)
+        resolved[zid] = v
+    return resolved, None
+
+
+def _load_zones_summary_from_des_inputs(des_inputs_path):
+    """Build the export-complete `load_zones` summary by READING the already
+    written des_inputs artifact. This lives ONLY in the API/SSE response layer —
+    it is never written back into any serialized artifact (model.json /
+    des_inputs.json / ledger.json stay byte-identical).
+
+    Each entry is {id, name, hint}, where hint is the zone's detected_location /
+    centroid if present in the artifact, else None. Best-effort: any read/parse
+    failure yields [] rather than failing the export.
+    """
+    if not des_inputs_path or not os.path.exists(des_inputs_path):
+        return []
+    try:
+        if des_inputs_path.endswith(".gz"):
+            with gzip.open(des_inputs_path, "rb") as f:
+                des_inputs = json.loads(f.read())
+        else:
+            with open(des_inputs_path, "rb") as f:
+                des_inputs = json.loads(f.read())
+    except Exception:
+        return []
+    return [
+        {"id": z.get("id"), "name": z.get("name"), "hint": None}
+        for z in des_inputs.get("load_zones", [])
+    ]
+
+
+def _load_zones_summary_from_model(model_path):
+    """Build the export-complete `load_zones` summary from model.json.
+
+    model.json load zones carry `detected_location: {x, y, z}` (the centroid),
+    so the hint field will be non-null for every zone that has one.
+
+    Shape: [{id, name, hint}] where hint = zone.get("detected_location") or None.
+    Best-effort: any read/parse failure yields [] rather than failing the export.
+    """
+    if not model_path or not os.path.exists(model_path):
+        return []
+    try:
+        with open(model_path, "r") as f:
+            model = json.loads(f.read())
+    except Exception:
+        return []
+    return [
+        {"id": z.get("id"), "name": z.get("name"),
+         "hint": z.get("detected_location") or None}
+        for z in model.get("load_zones", [])
+    ]
+
+
+def _pick_load_zones_summary(model_path, des_inputs_path):
+    """Choose the richest available source for the load-zones summary.
+
+    Preference: model.json (carries detected_location → non-null hint) when
+    present; falls back to des_inputs.json.gz (name only, hint null) when the
+    model artifact was not produced (e.g. export_model=False run).
+    Both absent → [].
+    """
+    if model_path and os.path.exists(model_path):
+        return _load_zones_summary_from_model(model_path)
+    return _load_zones_summary_from_des_inputs(des_inputs_path)
+
+
 def _validate_export_config(config: dict):
     """Validate numeric export config params that are PRESENT in the request.
 
@@ -207,14 +299,21 @@ def get_export_status(site_name: str) -> dict:
         })
 
 
-def set_export_status(site_name: str, status: str, progress: int = 0, message: str = "", files: dict = None):
-    """Set export status for a site and notify SSE subscribers."""
+def set_export_status(site_name: str, status: str, progress: int = 0, message: str = "", files: dict = None, load_zones: list = None):
+    """Set export status for a site and notify SSE subscribers.
+
+    `load_zones` is the export-complete discovery summary ([{id, name, hint}]).
+    It rides ONLY on the API/SSE response (status payload + SSE event) and is
+    never persisted into the serialized artifacts. Included only when supplied.
+    """
     data = {
         "status": status,
         "progress": progress,
         "message": message,
         "files": files or {}
     }
+    if load_zones is not None:
+        data["load_zones"] = load_zones
     prior_status = export_status.get(site_name, {}).get("status")
     _store_status(export_status, site_name, data)
     if status != prior_status:
@@ -450,6 +549,7 @@ def process_export(
     export_simulation: bool = True,
     export_routes_excel: bool = False,
     material: str = DEFAULT_MATERIAL,
+    zone_materials: Optional[Dict[int, str]] = None,
 ):
     """Process export in background thread."""
     obs.metrics.incr("export_count")
@@ -507,6 +607,7 @@ def process_export(
                     export_simulation=export_simulation,
                     export_routes_excel=export_routes_excel,
                     material=material,
+                    zone_materials=zone_materials,
                 )
 
                 _duration_ms = (time.time() - _t0) * 1000
@@ -519,12 +620,22 @@ def process_export(
                         if os.path.exists(path):
                             files[key] = os.path.basename(path)
 
+                    # Surface detected load zones to the frontend. Prefer model.json
+                    # (carries detected_location → non-null hint); fall back to
+                    # des_inputs.json.gz when model was not produced (export_model=False).
+                    # Read-only: NOT serialized back into any artifact (G binding).
+                    load_zones_summary = _pick_load_zones_summary(
+                        result.get("model"),
+                        result.get("des_inputs"),
+                    )
+
                     set_export_status(
                         site_name,
                         "completed",
                         100,
                         "Export completed successfully",
-                        files
+                        files,
+                        load_zones=load_zones_summary,
                     )
                     obs.log_event("export_complete", site=site_name, job="export",
                                   stage="done", duration_ms=_duration_ms)
@@ -670,6 +781,12 @@ async def export_files(data: Dict[str, Any]) -> Response:
         if material_err:
             return material_err
 
+        # Validate per-zone material VALUES before starting the background job (G).
+        # KEYS are not checked here (load zones unknown until detection runs).
+        zone_materials, zm_err = _validate_zone_materials((config or {}).get("zone_materials"))
+        if zm_err is not None:
+            return zm_err
+
         # Validate numeric config params before starting the background job (C-f2).
         config_ok, config_err = _validate_export_config(config or {})
         if not config_ok:
@@ -694,6 +811,7 @@ async def export_files(data: Dict[str, Any]) -> Response:
                 export_simulation,
                 export_routes_excel,
                 material,
+                zone_materials,
             )
         )
         # Set "processing" SYNCHRONOUSLY before returning 202, so a same-site

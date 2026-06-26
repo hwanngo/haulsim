@@ -30,6 +30,7 @@ def _create_des_operations(
     model_routes: List[Dict] = None,
     material: str = DEFAULT_MATERIAL,
     density: float = DEFAULT_MATERIAL_DENSITY,
+    zone_material_map: Optional[Dict[str, "Tuple[str, float]"]] = None,
 ) -> Dict:
     """
     Create operations structure for DES inputs.
@@ -69,6 +70,7 @@ def _create_des_operations(
                 dump_zones=model_dump_zones,
                 default_material=material,
                 default_density=density,
+                **({"zone_material_map": zone_material_map} if zone_material_map is not None else {}),
             )
 
     # Fallback: generate from DES routes
@@ -149,6 +151,9 @@ def create_des_inputs(
     coordinates_in_meters: bool = False,
     material: str = DEFAULT_MATERIAL,
     density: Optional[float] = None,
+    material_catalog: Optional[Dict[str, Dict]] = None,
+    zone_id_to_key: Optional[Dict[int, str]] = None,
+    zone_material_map: Optional[Dict[str, "Tuple[str, float]"]] = None,
 ) -> Dict:
     """
     Create DES Inputs structure from model and machine data.
@@ -188,10 +193,11 @@ def create_des_inputs(
     # Convert zones to DES format
     des_load_zones = []
     for zone in load_zones:
+        zone_key = zone_id_to_key.get(zone["id"], _catalog_key) if zone_id_to_key else _catalog_key
         des_zone = {
             "id": zone["id"],
             "name": zone["name"],
-            "material": [_catalog_key],
+            "material": [zone_key],
             "terminal_zone": False,
             # L2: "spots" is unconditionally overwritten below (zone-road
             # generation) with the correct entry/spotting/exit road ids, so the
@@ -760,7 +766,7 @@ def create_des_inputs(
             "hauler_specs": hauler_specs,
             "loader_specs": loader_specs,
         },
-        "material_properties": build_material_properties(material, density),
+        "material_properties": material_catalog if material_catalog is not None else build_material_properties(material, density),
         "map_id": 1,
         "map_translate": {"total_northing": 0, "total_easting": 0, "total_elevation": 0, "total_angle": 0},
         "default_powernode_priorities": {"loaders": 0, "trolleys": 2, "chargers": 1, "crushers": 0},
@@ -878,6 +884,7 @@ def create_des_inputs(
             model_routes=model.get("routes", []),
             material=material,
             density=density,
+            zone_material_map=zone_material_map,
         ),
         "override_parameters": {},
         "intersections": [],

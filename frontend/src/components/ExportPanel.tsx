@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react'
 import type { ReactElement, ReactNode } from 'react'
 import { Box, Button, Flex, Heading, SimpleGrid, Spinner, Text } from '@chakra-ui/react'
-import type { ExportConfig, ExportEvent, ExportFiles, ExportFileType, Material, Site } from '../types'
+import type { ExportConfig, ExportEvent, ExportFiles, ExportFileType, LoadZoneSummary, Material, Site } from '../types'
 import {
   exportConfigSchema,
   exportEventSchema,
@@ -178,6 +178,11 @@ export default function ExportPanel() {
   const [runError, setRunError] = useState<string | null>(null)
   const [exportFiles, setExportFiles] = useState<ExportFiles | null>(null)
 
+  // Per-zone material assignment (surfaced after a completed export).
+  const [lastZones, setLastZones] = useState<LoadZoneSummary[]>([])
+  const [zoneMaterials, setZoneMaterials] = useState<Record<number, string>>({})
+  const [zoneMaterialsOpen, setZoneMaterialsOpen] = useState(false)
+
   // SSE ref
   const eventSourceRef = useRef<EventSource | null>(null)
 
@@ -298,6 +303,10 @@ export default function ExportPanel() {
       if (data.status === 'completed') {
         setRunState('completed')
         setExportFiles(data.files)
+        const zones = data.load_zones ?? []
+        setLastZones(zones)
+        // Surface the freshly detected zones expanded so they're discoverable.
+        if (zones.length > 0) setZoneMaterialsOpen(true)
         es.close()
         eventSourceRef.current = null
       } else if (data.status === 'error') {
@@ -337,13 +346,24 @@ export default function ExportPanel() {
       return
     }
 
+    // Build the per-zone override map, omitting any zone left at the site
+    // default. An all-default selection sends no map at all, preserving the
+    // byte-identical no-map backend path.
+    const outboundConfig: ExportConfig = { ...configResult.data }
+    const zm: Record<string, string> = {}
+    for (const z of lastZones) {
+      const m = zoneMaterials[z.id]
+      if (m && m !== selectedMaterial) zm[String(z.id)] = m
+    }
+    if (Object.keys(zm).length > 0) outboundConfig.zone_materials = zm
+
     try {
       const resp = await fetch('/api/export', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           site_name: selectedSite,
-          config: configResult.data,
+          config: outboundConfig,
           export_model: exportModel,
           export_simulation: exportSimulation,
           export_routes_excel: exportRoutesExcel,
@@ -420,6 +440,14 @@ export default function ExportPanel() {
     siteLoadState !== 'ready'
 
   const disabledToggles = runState === 'submitting' || runState === 'running'
+
+  // Show the per-zone material section only once an export has surfaced zones
+  // for this site and the material list is ready to populate the dropdowns.
+  const showZoneMaterials = lastZones.length > 0 && matLoadState === 'ready'
+
+  // Short, muted location hint from a zone centroid, e.g. "(10, 20)".
+  const zoneHintLabel = (hint: LoadZoneSummary['hint']): string | null =>
+    hint ? `(${Math.round(hint.x)}, ${Math.round(hint.y)})` : null
 
   // Downloads to show: only the types that were actually generated
   const downloads = (
@@ -820,6 +848,109 @@ export default function ExportPanel() {
               </>
             )}
           </Box>
+
+          {/* ----------------------------------------------------------------
+              Per-zone materials (optional) — appears after a completed export
+          ---------------------------------------------------------------- */}
+          {showZoneMaterials && (
+            <Box>
+              <button
+                type="button"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  width: '100%',
+                  textAlign: 'left',
+                  minHeight: '44px',
+                  padding: '8px 0',
+                  background: 'transparent',
+                  border: 'none',
+                  cursor: 'pointer',
+                }}
+                onClick={() => setZoneMaterialsOpen((o) => !o)}
+                aria-expanded={zoneMaterialsOpen}
+                aria-controls="zone-materials-panel"
+              >
+                <Box color={zoneMaterialsOpen ? 'cat.yellowEdge' : 'muted'}>
+                  {zoneMaterialsOpen ? Icon.chevronUp({ size: 16 }) : Icon.chevron({ size: 16 })}
+                </Box>
+                <Text fontFamily="heading" fontWeight="700" fontSize="md" color="ink">
+                  Per-zone materials
+                </Text>
+                <Text fontSize="xs" color="muted" ml="1">
+                  (optional — {lastZones.length} {lastZones.length === 1 ? 'zone' : 'zones'} detected)
+                </Text>
+              </button>
+
+              {zoneMaterialsOpen && (
+                <Box
+                  id="zone-materials-panel"
+                  mt="3"
+                  p="3"
+                  borderRadius="md"
+                  borderWidth="1px"
+                  borderColor="line"
+                  bg="#fafafa"
+                >
+                  <Text fontSize="xs" color="muted" mb="3">
+                    Per-zone assignments apply to the zones detected in the last export.
+                    Changing detection settings can shift zone ids.
+                  </Text>
+                  <Flex direction="column" gap="3">
+                    {lastZones.map((z) => {
+                      const hint = zoneHintLabel(z.hint)
+                      const selectId = `zone-mat-${z.id}`
+                      return (
+                        <Box key={z.id}>
+                          <label
+                            htmlFor={selectId}
+                            style={{ display: 'block', marginBottom: '4px' }}
+                          >
+                            <Box as="span" fontSize="sm" fontWeight="600" color="ink">
+                              {z.name}
+                            </Box>
+                            {hint && (
+                              <Box as="span" fontSize="xs" color="muted" ml="1.5">
+                                {hint}
+                              </Box>
+                            )}
+                          </label>
+                          <select
+                            id={selectId}
+                            value={zoneMaterials[z.id] ?? selectedMaterial}
+                            onChange={(e) =>
+                              setZoneMaterials((prev) => ({ ...prev, [z.id]: e.target.value }))
+                            }
+                            disabled={disabledToggles}
+                            style={{
+                              width: '100%',
+                              minHeight: '44px',
+                              border: '1px solid #E5E7EB',
+                              borderRadius: '2px',
+                              padding: '8px 10px',
+                              fontSize: '14px',
+                              color: '#000000',
+                              background: 'white',
+                              cursor: disabledToggles ? 'not-allowed' : 'pointer',
+                              opacity: disabledToggles ? 0.6 : 1,
+                            }}
+                            aria-label={`Material for ${z.name}`}
+                          >
+                            {materials.map((m) => (
+                              <option key={m.name} value={m.name}>
+                                {m.display_name}
+                              </option>
+                            ))}
+                          </select>
+                        </Box>
+                      )
+                    })}
+                  </Flex>
+                </Box>
+              )}
+            </Box>
+          )}
 
           {/* ----------------------------------------------------------------
               Export-type toggles

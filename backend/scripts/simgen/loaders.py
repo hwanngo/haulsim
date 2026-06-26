@@ -5,7 +5,8 @@ import copy
 import json
 import os
 import re
-from typing import Any, Dict, List, Optional
+from collections import namedtuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import msgspec
 import numpy as np
@@ -39,7 +40,10 @@ __all__ = [
     "resolve_material_density",
     "validate_material_name",
     "material_catalog_key",
+    "build_material_catalog",
     "build_material_properties",
+    "ZoneMaterialResolution",
+    "resolve_zone_material_assignment",
     "get_machine_spec_from_list",
     "deep_copy_dict",
     "merge_dict",
@@ -336,11 +340,92 @@ def material_catalog_key(name: str, density: float) -> str:
     return f"{name}_{int(density)}"
 
 
+def build_material_catalog(materials_with_density: "List[Tuple[str, float]]") -> Dict[str, Dict]:
+    """Multi-entry des_inputs material_properties catalog.
+
+    `materials_with_density` is a list of (name, density_kg_m3) pairs (duplicates
+    allowed; they collapse). Ids are assigned 1..N by SORTED material name so the
+    output is deterministic (D-0) and a single material always gets id 1 — keeping
+    the default path byte-identical to the pre-multi-material behaviour.
+    """
+    # Distinct (name, density) by name; a name maps to one density here (the
+    # resolver guarantees one density per material).
+    by_name: Dict[str, float] = {}
+    for name, density in materials_with_density:
+        by_name[name] = density
+    catalog: Dict[str, Dict] = {}
+    for idx, name in enumerate(sorted(by_name), start=1):
+        density = by_name[name]
+        catalog[material_catalog_key(name, density)] = {
+            "id": idx, "material": name, "density": density,
+        }
+    return catalog
+
+
 def build_material_properties(name: str, density: float) -> Dict[str, Dict]:
-    """Single-material des_inputs material_properties catalog."""
-    return {material_catalog_key(name, density): {
-        "id": 1, "material": name, "density": density,
-    }}
+    """Single-material des_inputs material_properties catalog (back-compat wrapper)."""
+    return build_material_catalog([(name, density)])
+
+
+ZoneMaterialResolution = namedtuple(
+    "ZoneMaterialResolution",
+    ["catalog", "zone_id_to_key", "zone_name_to_md", "warnings"],
+)
+
+
+def resolve_zone_material_assignment(
+    load_zones: "List[Dict]",
+    zone_materials: "Optional[Dict[int, str]]",
+    site_material: str,
+    materials: "Optional[Dict[str, Any]]",
+) -> "ZoneMaterialResolution":
+    """Resolve each detected load zone to a material and build the catalog.
+
+    - `load_zones`: detected load zones (each has "id" and "name").
+    - `zone_materials`: optional {load_zone_id: material_name}; values are assumed
+      already validated as known names (app.py validates before the job starts).
+      Keys are matched against detected zone ids here.
+    - `site_material`: the universal default for any unmapped zone.
+    - `materials`: parsed materials.json (for density lookup).
+
+    Returns ZoneMaterialResolution(catalog, zone_id_to_key, zone_name_to_md, warnings).
+    An unmatched zone_materials key (a zone id not in `load_zones`) produces a
+    warning string and is otherwise ignored (the export still succeeds).
+    """
+    zm = {int(k): v for k, v in (zone_materials or {}).items()}
+    detected_ids = {z["id"] for z in load_zones}
+
+    warnings: List[str] = []
+    for zid in sorted(zm):
+        if zid not in detected_ids:
+            warnings.append(
+                f"zone_materials key {zid} does not match any detected load zone; "
+                f"that mapping is ignored (the zone, if any, uses the site default '{site_material}')"
+            )
+
+    # Per-zone material name (mapped value if the zone is mapped, else site default).
+    zone_id_to_material: Dict[int, str] = {}
+    density_cache: Dict[str, float] = {}
+    for zone in load_zones:
+        zid = zone["id"]
+        mat = zm.get(zid, site_material)
+        zone_id_to_material[zid] = mat
+        if mat not in density_cache:
+            density_cache[mat] = resolve_material_density(mat, materials)
+
+    catalog = build_material_catalog(
+        [(mat, density_cache[mat]) for mat in zone_id_to_material.values()]
+    )
+
+    zone_id_to_key: Dict[int, str] = {
+        zid: material_catalog_key(mat, density_cache[mat])
+        for zid, mat in zone_id_to_material.items()
+    }
+    zone_name_to_md: Dict[str, "Tuple[str, float]"] = {
+        zone["name"]: (zone_id_to_material[zone["id"]], density_cache[zone_id_to_material[zone["id"]]])
+        for zone in load_zones
+    }
+    return ZoneMaterialResolution(catalog, zone_id_to_key, zone_name_to_md, warnings)
 
 
 def get_machine_spec_from_list(
