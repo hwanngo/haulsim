@@ -4027,6 +4027,8 @@ def _create_des_operations(
                 machine_id_to_hauler_group=machine_id_to_hauler_group,
                 load_zones=model_load_zones,
                 dump_zones=model_dump_zones,
+                default_material=material,
+                default_density=density,
             )
 
     # Fallback: generate from DES routes

@@ -149,6 +149,78 @@ class TestDesInputsCoherence(unittest.TestCase):
             )
 
 
+    def _model_with_detected_locations(self):
+        """Model whose zones have detected_location so telemetry trip analysis fires."""
+        return {
+            "nodes": [], "roads": [],
+            "load_zones": [
+                {"id": 1, "name": "LZ1", "detected_location": {"x": 0.0, "y": 0.0, "z": 0.0}},
+            ],
+            "dump_zones": [
+                {"id": 1, "name": "DZ1", "detected_location": {"x": 400.0, "y": 0.0, "z": 0.0}},
+            ],
+        }
+
+    def _telemetry_with_one_trip(self):
+        """14-field telemetry tuples (meters) that complete one load→dump trip.
+
+        Tuple layout: (machine_id, segment_id, cycle_id, interval,
+                       x, y, z, expectedSpeed, actualSpeed, pathBank,
+                       pathHeading, leftWidth, rightWidth, payloadPercent)
+        Payload transitions:
+          t=0  payload=0  near (0,0)   — empty at load zone
+          t=1  payload=80 near (0,0)   — loaded (empty→loaded transition at load zone)
+          t=2  payload=80 near (400,0) — still loaded, now at dump zone
+          t=3  payload=0  near (400,0) — emptied (loaded→empty transition at dump zone)
+        """
+        def row(t, x, y, payload):
+            return (1, 1, 1, t, x, y, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, payload)
+
+        return [
+            row(0, 0.0,   0.0, 0),
+            row(1, 0.0,   0.0, 80),
+            row(2, 400.0, 0.0, 80),
+            row(3, 400.0, 0.0, 0),
+        ]
+
+    def test_telemetry_trips_branch_forwards_material_and_density(self):
+        """I1: when telemetry yields trips, schedule items must carry the chosen
+        material/density — not the function defaults ("Ore" / 1960.19).
+
+        This test exercises the TRIPS branch of _create_des_operations.
+        It FAILS before the C1 fix (material=="Ore") and PASSES after.
+        """
+        des = sg.create_des_inputs(
+            self._model_with_detected_locations(),
+            machines={},
+            site_name="S",
+            telemetry_data=self._telemetry_with_one_trip(),
+            coordinates_in_meters=True,
+            material="copper_ore",
+            density=1600.0,
+        )
+
+        catalog = des["material_properties"]
+        catalog_entry = catalog["copper_ore_1600"]
+
+        items = _collect_schedule_items(des)
+        self.assertTrue(items, "telemetry trips branch produced no schedule items — trips branch may not have fired")
+
+        for item in items:
+            self.assertEqual(
+                item["material"], "copper_ore",
+                f"schedule item material should be 'copper_ore' (not fallback 'Ore'), got {item['material']!r}",
+            )
+            self.assertEqual(
+                item["density"], 1600.0,
+                f"schedule item density should be 1600.0 (not fallback 1960.19), got {item['density']}",
+            )
+            self.assertEqual(
+                item["density"], catalog_entry["density"],
+                "schedule item density must match catalog entry density",
+            )
+
+
 def _collect_zone_material_refs(des):
     """Walk des_inputs for load-zone 'material' ref lists."""
     found = []
@@ -199,8 +271,6 @@ import json
 
 
 class TestGoldenStability(unittest.TestCase):
-    ALLOWLIST_KEYS = {"material", "density", "material_properties"}
-
     def test_only_material_fields_carry_material_data(self):
         model = {
             "nodes": [], "roads": [],
