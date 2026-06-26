@@ -32,7 +32,7 @@ This document provides comprehensive technical documentation of the event genera
 ```
 Raw Telemetry Data (GPS, Speed, Payload)
     ↓
-Database Extraction (simulation_generator.py)
+Database Extraction (backend/scripts/simulation_generator.py)
     ↓
 Coordinate Conversion (mm → meters)
     ↓
@@ -40,10 +40,10 @@ Road Network Detection/Generation
     ↓
 Zone Detection (Load/Dump Areas)
     ↓
-GPS → Events Conversion (gps_to_events_converter.py)
-    ├─ Road-Constrained Navigation (road_navigator.py)
-    ├─ Node Matching (node_matcher.py)
-    └─ Event Generation (event_generator.py)
+GPS → Events Conversion (backend/simulation_analysis/gps_to_events_converter.py)
+    ├─ Road-Constrained Navigation (backend/simulation_analysis/road_navigator.py)
+    ├─ Node Matching (backend/simulation_analysis/node_matcher.py)
+    └─ Event Generation (backend/simulation_analysis/event_generator.py)
     ↓
 Events Ledger Output (JSON)
 ```
@@ -52,15 +52,15 @@ Events Ledger Output (JSON)
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
-│                   simulation_generator.py                     │
+│            backend/scripts/simulation_generator.py            │
 │  - Database extraction                                        │
 │  - Road/Zone detection                                        │
-│  - File I/O orchestration                                     │
+│  - File I/O orchestration (facade)                            │
 └────────────────────────┬─────────────────────────────────────┘
                          │
                          ▼
 ┌──────────────────────────────────────────────────────────────┐
-│                 gps_to_events_converter.py                    │
+│       backend/simulation_analysis/gps_to_events_converter.py  │
 │  - Main conversion orchestrator                               │
 │  - Message processing loop                                    │
 │  - Payload smoothing                                          │
@@ -81,14 +81,14 @@ Events Ledger Output (JSON)
 
 ## 2. Module Distribution
 
-| Module | File | Lines | Primary Responsibility |
-|--------|------|-------|------------------------|
-| Event Generator | `simulation_analysis/event_generator.py` | 729 | Core event creation, hauler state tracking |
-| GPS Converter | `simulation_analysis/gps_to_events_converter.py` | 736 | Main orchestrator, message processing |
-| Road Navigator | `simulation_analysis/road_navigator.py` | 724 | Road-constrained navigation state machine |
-| Simulation Generator | `scripts/simulation_generator.py` | 2,730 | DB extraction, road/zone detection, file I/O |
-| Node Matcher | `simulation_analysis/node_matcher.py` | 365 | Spatial indexing, nearest-node lookup |
-| Constants | `simulation_analysis/constants.py` | 237 | Enums, state definitions, default structures |
+| Module | File | Primary Responsibility |
+|--------|------|------------------------|
+| Event Generator | `backend/simulation_analysis/event_generator.py` | Core event creation, hauler state tracking |
+| GPS Converter | `backend/simulation_analysis/gps_to_events_converter.py` | Main orchestrator, message processing |
+| Road Navigator | `backend/simulation_analysis/road_navigator.py` | Road-constrained navigation state machine |
+| Simulation Generator | `backend/scripts/simulation_generator.py` | DB extraction, road/zone detection, file I/O (facade) |
+| Node Matcher | `backend/simulation_analysis/node_matcher.py` | Spatial indexing, nearest-node lookup |
+| Constants | `backend/simulation_analysis/constants.py` | Enums, state definitions, default structures |
 
 ---
 
@@ -265,7 +265,7 @@ class NavigationResult:
 
 ### 4.1 EventGenerator
 
-**File**: `simulation_analysis/event_generator.py`
+**File**: `backend/simulation_analysis/event_generator.py`
 
 **Responsibilities**:
 - Sequential event ID generation
@@ -334,7 +334,7 @@ def _infer_hauler_state(speed, payload, in_zone, segment_type):
 
 ### 4.2 NodeMatcher
 
-**File**: `simulation_analysis/node_matcher.py`
+**File**: `backend/simulation_analysis/node_matcher.py`
 
 **Purpose**: Spatial indexing for GPS-to-node matching
 
@@ -382,7 +382,7 @@ def find_nearest_node(x, y, z, max_distance=100.0):
 
 ### 4.3 RoadNavigator
 
-**File**: `simulation_analysis/road_navigator.py`
+**File**: `backend/simulation_analysis/road_navigator.py`
 
 **Purpose**: Ensure haulers follow roads sequentially without jumping
 
@@ -430,7 +430,7 @@ def _find_multi_road_path():
 
 ### 4.4 GPSToEventsConverter
 
-**File**: `simulation_analysis/gps_to_events_converter.py`
+**File**: `backend/simulation_analysis/gps_to_events_converter.py`
 
 **Purpose**: Main orchestrator - converts telemetry messages to events
 
@@ -553,9 +553,9 @@ For bucket 0..1:
 
 ### 4.5 SimulationGenerator
 
-**File**: `scripts/simulation_generator.py`
+**File**: `backend/scripts/simulation_generator.py`
 
-**Purpose**: Database extraction, preprocessing, and file generation
+**Purpose**: Database extraction, preprocessing, and file generation (facade — DES inputs and material catalog logic delegated to `backend/scripts/simgen/`)
 
 #### Main Pipeline Functions
 

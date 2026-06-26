@@ -44,9 +44,9 @@ out today:
 - **Authentication & authorization** — endpoints are currently open.
 - **Validation against real data** — it ships a cross-platform clone of the proprietary
   `GWMReader` and synthetic samples; real captures are not validated.
-- **Durable, scalable job state** — import/export status is in-memory and single-process.
-- **Decomposition of the processing core** — the generator is one large module.
-- **Operational hardening** — observability/metrics and broader test coverage.
+- **Durable, scalable job state** — job state survives restarts via `backend/job_store.py` (DuckDB-backed, degrades gracefully to in-memory), but is still single-process.
+- ~~**Decomposition of the processing core**~~ — shipped: the generator is now the `backend/scripts/simgen/` package; `simulation_generator.py` is a thin facade.
+- **Operational hardening** — basic observability/metrics are in (`backend/obs.py`, `GET /api/metrics`), but broader test coverage and production-grade monitoring remain to-do.
 
 The architecture (clear ingestion paths, a shared data catalog, a pluggable parser, a
 self-contained frontend) is intentionally modular so these can be layered on without a
@@ -70,13 +70,16 @@ rewrite.
 │   ├── pyproject.toml       # deps (uv); creates backend/.venv
 │   ├── Dockerfile           # backend image (Python 3.14 + uv)
 │   ├── core/                # Reader, Cycle, Segment, gateway parser/converter, db_config
-│   ├── scripts/             # simulation_generator.py (model/DES/events generation)
+│   ├── scripts/             # simulation_generator.py (thin facade) + simgen/ package
+│   │   └── simgen/          # constants, geometry, loaders, db, zones, roads, routes, specs, operations, model, des
 │   ├── simulation_analysis/ # GPS -> events conversion
-│   └── tests/               # unittest suite
+│   ├── job_store.py         # durable job state (DuckDB-backed, degrades to in-memory)
+│   ├── obs.py               # JSON event logging + in-process metrics
+│   └── tests/               # pytest suite
 ├── frontend/                # React + TypeScript + Vite + Chakra UI (pnpm)
 │   ├── index.html, vite.config.ts, tsconfig.json
 │   ├── Dockerfile, nginx.conf # production image (nginx serves build, proxies /api)
-│   └── src/                 # App.tsx, components/ImportButton.tsx, system.ts (theme), types.ts
+│   └── src/                 # App.tsx, system.ts (theme), types.ts; components/ (ImportButton, ExportPanel, ExportToggle, AboutModal)
 ├── db/                      # embedded DuckDB
 │   ├── generate_seed.py     # builds db/haulsim.duckdb (realistic telemetry)
 │   └── catalog.py           # shared sites/machines/geometry (seed + .gwm sample)
@@ -195,16 +198,24 @@ US Bureau of Mines and mine haul-road design guidelines).
 ### GET `/api/sites`
 List available sites (from the database).
 
-### POST `/api/export`
-Start an export for a site. Body: `{"site_name": "...", "config": {...}}`.
+### GET `/api/materials`
+List available bulk materials from `reference_data/materials.json`.
 
-### GET `/api/export/status/<site_name>` · GET `/api/export/download/<site_name>/<file_type>`
-Poll export status; download a file (`file_type`: `model`, `des_inputs`, `ledger`).
+### POST `/api/export`
+Start an export for a site. Body: `{"site_name": "...", "config": {...}}`. The `config`
+object accepts a `material` name (global default), a `zone_materials` map (per-load-zone
+material override, keyed by zone ID), and numeric tuning params (grid sizes, tolerances, etc.).
+
+### GET `/api/export/status/<site_name>` · GET `/api/export/events/<site_name>` (SSE) · GET `/api/export/download/<site_name>/<file_type>`
+Poll export status; stream live progress via SSE; download a file (`file_type`: `model`, `des_inputs`, `ledger`).
 
 ### POST `/api/import`
 Upload one `.zip` of raw gateway files (`multipart/form-data`). With `export=true`
 it also generates simulation files. Status via `/api/import/status/<name>` and SSE
 via `/api/import/events/<name>`; download via `/api/import/download/<name>/<type>`.
+
+### GET `/api/metrics`
+Return a snapshot of in-process metrics (counters, observations) as JSON.
 
 ### GET `/api/health`
 Health check.
@@ -259,6 +270,6 @@ cd backend && uv run pytest        # or: make test
 
 ## Notes
 
-- Export/import status is in-memory and single-process (resets on restart).
+- Export/import job state is persisted to a DuckDB file (`output/jobs.duckdb`) via `job_store.py` and survives restarts; the backend is still single-process.
 - The backend binds `127.0.0.1` by default; set `HOST=0.0.0.0` only for trusted
   local dev or container use.

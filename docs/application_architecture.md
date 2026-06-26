@@ -72,7 +72,9 @@ The application follows a **client-server architecture** with clear separation o
 - **Framework**: React 19 + TypeScript, built with Vite (managed with pnpm, Node 22)
 - **UI Library**: Chakra UI v3 ("CAT" design system)
 - **State Management**: React Hooks (useState, useEffect)
-- **HTTP Client**: Fetch API (with Server-Sent Events for live import progress)
+- **HTTP Client**: Fetch API (with Server-Sent Events for live import/export progress)
+- **Validation**: Zod (request/response schema parsing)
+- **PWA / Testing**: vite-plugin-pwa; Vitest + React Testing Library for unit tests
 
 **Data Processing Libraries:**
 - **Spatial Analysis**: Shapely (geometric operations), DBSCAN (clustering)
@@ -86,34 +88,59 @@ The application follows a **client-server architecture** with clear separation o
                                 # (there is no webapp/ wrapper directory)
 ├── backend/                    # Litestar REST API and processing logic
 │   ├── app.py                  # Main Litestar application and API endpoints
-│   ├── core/                   # Core AMT processing modules
-│   │   ├── reader.py           # Main data parser (CP1/CP2 format)
+│   ├── job_store.py            # DuckDB-backed durable export/import job state
+│   ├── obs.py                  # Structured JSON logging + thread-safe metrics
+│   ├── core/                   # Core AMT processing modules (import/cycle-analysis path)
+│   │   ├── reader.py           # Main data parser (CP1/CP2 format), DBSCAN zone clustering
 │   │   ├── cycle.py            # Cycle object and business logic
 │   │   ├── segment.py          # Segment classification and analysis
-│   │   ├── zone.py             # Zone detection and clustering
-│   │   ├── routes.py           # Route and lap analysis
+│   │   ├── zone.py             # Zone object + DBSCAN clustering / convex hulls
+│   │   ├── loss_bucket.py      # ASLR loss-bucket aggregation
+│   │   ├── map_classes.py      # Node/road/route model classes
 │   │   ├── amt_cycle_prod_info_message.py  # Message data structure
 │   │   ├── gateway_parser_wrapper.py   # GWMReader.exe wrapper
-│   │   ├── gateway_data_converter.py  # Data format conversion
-│   │   ├── db_config.py        # Database configuration
+│   │   ├── gateway_data_converter.py  # Data format conversion (process_parser_output, convert_imported_records_to_telemetry)
+│   │   ├── reader_config.py    # Reader tuning constants
+│   │   ├── db_config.py        # Database configuration (paths)
 │   │   └── constants.py        # Enums and constants
 │   ├── scripts/                # Standalone processing scripts
-│   │   ├── simulation_generator.py    # Main export logic
+│   │   ├── simulation_generator.py    # Export facade: re-exports simgen/*, hosts
+│   │   │                              #   process_site() + create_roads_from_trajectories()
+│   │   ├── simgen/             # Decomposed export package (re-exported by the facade)
+│   │   │   ├── constants.py    #   defaults, thresholds, DEFAULT_MATERIAL
+│   │   │   ├── geometry.py     #   Douglas-Peucker, distance/polyline utilities
+│   │   │   ├── loaders.py      #   config/machine/material loading, material catalog,
+│   │   │   │                   #     resolve_zone_material_assignment
+│   │   │   ├── db.py           #   DuckDB fetch (ordered queries for determinism)
+│   │   │   ├── zones.py        #   stop/grid + payload-transition zone detection
+│   │   │   ├── roads.py        #   overlap merge, intersection split, "_Shared" dedup
+│   │   │   ├── routes.py       #   route/lap creation (BFS pathfinding)
+│   │   │   ├── specs.py        #   default hauler/loader machine specs
+│   │   │   ├── operations.py   #   trip analysis, material schedule, Excel export
+│   │   │   ├── model.py        #   model.json assembly (haulers, loaders, stations)
+│   │   │   └── des.py          #   des_inputs.json assembly (per-zone material refs)
 │   │   └── config.json         # Configuration file
-│   └── simulation_analysis/     # Event conversion modules
-│       ├── gps_to_events_converter.py
-│       └── event_generator.py
+│   ├── simulation_analysis/     # Event conversion modules
+│   │   ├── gps_to_events_converter.py
+│   │   ├── event_generator.py
+│   │   ├── road_navigator.py
+│   │   └── node_matcher.py
+│   └── tests/                  # pytest suite (+ golden/ baselines for determinism)
 ├── frontend/                   # React + TypeScript + Vite + Chakra UI (pnpm)
 │   ├── src/
 │   │   ├── main.tsx            # React entry point
 │   │   ├── App.tsx             # Main application component
 │   │   ├── components/
-│   │   │   └── ImportButton.tsx # Import + export trigger UI
+│   │   │   ├── ImportButton.tsx # Import + export trigger UI
+│   │   │   ├── ExportPanel.tsx  # Database-export screen (site/material/config + SSE)
+│   │   │   ├── ExportToggle.tsx # Shared export-toggle control
+│   │   │   └── AboutModal.tsx   # About dialog
 │   │   ├── system.ts          # Chakra theme (CAT design)
 │   │   └── types.ts           # Shared TypeScript types
 │   ├── vite.config.ts          # dev server + /api proxy
 │   ├── tsconfig.json
 │   └── package.json
+├── reference_data/             # machines.json, materials.json, haul_road_design.json
 ├── db/                         # embedded DuckDB (catalog + seed builder)
 ├── executables/GWMReader.exe   # cross-platform parser clone
 ├── tools/generate_gwm.py       # builds uploadable .gwm import samples
@@ -154,8 +181,8 @@ process_site()
     ↓
 Output Files:
 ├── model.json (road network, nodes, zones)
-├── des_inputs.json (simulation configuration)
-└── ledger.json (events timeline)
+├── des_inputs.json.gz (simulation configuration; gzipped)
+└── ledger.json.gz (events timeline; gzipped)
 ```
 
 ### 3.2 Cycle Detection Logic
@@ -359,20 +386,33 @@ Status: completed → Files available for download
 ### 5.2 Export Endpoints
 
 **POST `/api/export`**
-- Starts export process for a site
-- Request: `{site_name, config: {limit, sample_interval, grid_size, ...}}`
-- Response: `{message: "Export started", site_name}`
+- Starts export process for a site (background thread `process_export()`)
+- Request: `{site_name, config: {material, zone_materials, limit, sample_interval,
+  simplify_epsilon, max_node_distance, merge_tolerance, zone_grid_size,
+  zone_min_stops, sim_time, ...}}` plus optional `export_model`, `export_simulation`,
+  `export_routes_excel` flags. (`grid_size` / `min_density` are accepted by the
+  schema but unused by the current detection path — see the deferred backlog.)
+- Validation is fail-fast: out-of-range numeric params, booleans passed where a
+  number is expected, and unknown materials return **400** before the job starts.
+- Concurrent export of the same site returns **409 Conflict**.
+- Response: `{message, site_name}`
 - Status: 202 Accepted (async processing)
 
 **GET `/api/export/status/<site_name>`**
-- Returns export status and progress
-- Response: `{status, progress, message, files: {model, des_inputs, ledger}}`
-- Status values: `idle`, `processing`, `completed`, `error`
+- Returns export status and progress (snapshot polling)
+- Response: `{status, progress, message, files, load_zones?}`
+- Status values: `idle`, `processing`, `completed`, `interrupted`, `error`
+
+**GET `/api/export/events/<site_name>`** (Server-Sent Events)
+- Streams live progress for an export. The export-complete event carries
+  `load_zones: [{id, name, hint}]` where `hint` is the zone's detected `{x, y, z}`
+  centroid (or `null`). This is read from `model.json` only at response time and is
+  **never** serialized back into any artifact (model/des_inputs/ledger stay
+  byte-identical). Operators use it to assign per-zone materials on re-export.
 
 **GET `/api/export/download/<site_name>/<file_type>`**
-- Downloads generated file
-- File types: `model`, `des_inputs`, `ledger`
-- Returns file as JSON attachment
+- Downloads a generated file
+- File types: `model`, `des_inputs`, `ledger` (`des_inputs` / `ledger` are gzipped)
 
 ### 5.3 Import Endpoints
 
@@ -386,6 +426,9 @@ Status: completed → Files available for download
 **GET `/api/import/status/<site_name>`**
 - Returns import+export status (when export=true)
 - Same format as export status endpoint
+
+**GET `/api/import/events/<site_name>`** (Server-Sent Events)
+- Streams live import+export progress (same event shape as the export SSE stream)
 
 **GET `/api/import/download/<site_name>/<file_type>`**
 - Downloads exported file from import process
@@ -437,15 +480,24 @@ Status: completed → Files available for download
    - Site must exist in database
    - At least one machine must be associated with the site
 
-2. **Configuration Validation**:
-   - `limit`: Maximum number of telemetry records to process (default: 100,000)
-   - `sample_interval`: Time interval between samples in seconds (default: 5)
-   - `grid_size`: Road detection grid cell size in meters (default: 5.0)
-   - `min_density`: Minimum points per grid cell for road detection (default: 3)
-   - `simplify_epsilon`: Road simplification tolerance in meters (default: 5.0)
-   - `zone_grid_size`: Zone detection grid size in meters (default: 10.0)
-   - `zone_min_stops`: Minimum stops required for zone detection (default: 20)
-   - `sim_time`: Simulation time in minutes (default: 480)
+2. **Configuration Validation** (`_validate_export_config`, fail-fast HTTP 400):
+   - `limit`: Maximum number of telemetry records to process — int > 0 (default: 100,000)
+   - `sample_interval`: Time interval between samples in seconds — int > 0 (default: 5)
+   - `simplify_epsilon`: Road simplification tolerance in meters — number > 0 (default: 5.0)
+   - `max_node_distance`: Max gap before a trajectory is split — number > 0
+   - `merge_tolerance`: Node-merge tolerance in meters — number >= 0
+   - `zone_grid_size`: Zone detection grid size in meters — number > 0 (default: 10.0)
+   - `zone_min_stops`: Minimum stops required for zone detection — int >= 1 (default: 20)
+   - `sim_time`: Simulation time in minutes — number > 0 (default: 480)
+   - Booleans are rejected where a number is expected (`isinstance(True, int)` is `True`
+     in Python, so this is checked explicitly).
+   - `material`: unknown material name → 400; omitted → site default (`copper_ore`).
+   - `zone_materials` ({load_zone_id: material_name}): non-object → 400; non-int key → 400;
+     unknown material value → 400; a stale/unmatched zone-id key → accepted (202) with a
+     warning and that zone falls back to the site default.
+   - (`grid_size` / `min_density` are legacy road-detection knobs that are accepted by the
+     request schema but are neither exposed in the UI nor covered by this guard — see the
+     deferred backlog.)
 
 3. **Concurrent Export Prevention**:
    - Only one export per site can run simultaneously
@@ -545,18 +597,33 @@ Status: completed → Files available for download
 - Parses JSON output from parser stderr
 
 **simulation_generator** (`scripts/simulation_generator.py`):
-- Main export processing logic
-- Road detection using grid-based clustering
-- Road intersection splitting and segment deduplication
-- Zone detection using stop-based clustering
-- Generates model, DES inputs, and events ledger files
+- Thin facade for the export pipeline: re-exports the `scripts/simgen/` package
+  (`from backend.scripts.simgen.X import *`) and hosts the top-level orchestration —
+  `process_site(...)` and `create_roads_from_trajectories(...)` (grid clustering +
+  Douglas-Peucker road build).
+- The decomposed logic now lives in `simgen/`: `roads.py` (intersection splitting,
+  `_Shared` dedup), `zones.py` (stop/grid + payload-transition detection), `routes.py`
+  (route/lap creation), `loaders.py` (config/machine/material loading + material
+  catalog), `db.py` (ordered DuckDB fetch), `geometry.py` (Douglas-Peucker / distance),
+  `operations.py`, `specs.py`, `model.py` (model.json), `des.py` (des_inputs.json).
+- Output is byte-deterministic (ordered DB queries + sorted set iteration), guarded by
+  golden + multi-material golden + ≥3-run determinism tests under `backend/tests/`.
+
+**job_store** (`job_store.py`):
+- DuckDB-backed durable export/import job state (`init_job_store`, `persist`,
+  `load_all`); on startup reconciles orphaned `processing` jobs to `interrupted`.
+
+**obs** (`obs.py`):
+- Structured JSON logging to stderr + thread-safe in-process metrics
+  (`import_count`, `export_count`, `export_failures`, `export_duration_last`,
+  `records_processed`), surfaced read-only at `GET /api/metrics`.
 
 ### 7.2 Frontend Components
 
 **App.tsx**:
 - Main application component
-- Renders the page shell and the import/export card
-- Handles error states and retry logic
+- Renders the page shell, an Import / Export mode toggle, and the `AboutModal`
+- Switches between `ImportButton` (Import Raw Data) and `ExportPanel` (Export from Database)
 
 **components/ImportButton.tsx**:
 - Handles file upload (drag-and-drop or file picker)
@@ -564,6 +631,18 @@ Status: completed → Files available for download
 - Displays upload progress and parsing status (live via Server-Sent Events)
 - Triggers export after import and polls status
 - Provides download links for the generated files
+
+**components/ExportPanel.tsx**:
+- Database-export screen: site picker, material selector (from `GET /api/materials`),
+  per-load-zone material assignment, export config, live SSE progress, and downloads
+- Surfaces the last export's detected load zones (from the export-complete SSE event)
+  for per-zone material assignment on re-export
+
+**components/ExportToggle.tsx**:
+- Shared export-enable toggle de-duplicated from the Import and Export panels
+
+**components/AboutModal.tsx**:
+- About dialog describing the workbench
 
 **system.ts** / **types.ts**:
 - `system.ts`: Chakra UI v3 theme (the "CAT" design system)
@@ -592,10 +671,13 @@ All configuration is managed through `.env` file in `backend/` directory:
 
 ### 8.2 Configuration File
 
-`backend/scripts/config.json` contains processing parameters:
+`backend/scripts/config.json` contains processing parameters (for the standalone
+CLI path; the HTTP export reads its config from the request body):
 - `site`: Site name override
+- `output_dir`, `machine_templates_path`
 - `data_fetching`: `limit`, `sample_interval`
-- `road_detection`: `grid_size`, `min_density`, `simplify_epsilon`
+- `road_detection`: `grid_size`, `min_density`, `simplify_epsilon`, `max_node_distance`,
+  `merge_tolerance`
 - `zone_detection`: `grid_size`, `min_stop_count`
 - `simulation`: `sim_time`
 
@@ -662,8 +744,10 @@ where active follow-ups live):
 ### Hardening status (current codebase)
 
 The five concrete next steps below were implemented and audited (sequence
-A → D → B → C → E). Each shipped with tests; the backend suite is green
-(138 passing + 1 intentional `xfail`, see the deferred backlog).
+A → D → B → C → E), followed by the unblocked backlog items F (frontend polish
++ bool guard) and G (per-load-zone material). Each shipped with tests; the
+backend suite is green (167 passing + 1 intentional `xfail`, see the deferred
+backlog), alongside the frontend Vitest suite.
 
 1. **Reference data activated (A)** — `reference_data/materials.json` loose density
    (kg/m³) now feeds the `des_inputs.json` material catalog, schedule items, and

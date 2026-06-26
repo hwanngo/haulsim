@@ -23,20 +23,22 @@ This document provides comprehensive technical documentation of the model genera
 
 ### 1.1 High-Level Pipeline
 
+The generator is implemented as a package `backend/scripts/simgen/` with a thin facade at `backend/scripts/simulation_generator.py` that re-exports from it. Each step lives in a dedicated module (see §1.2).
+
 ```
 Telemetry Data (Database or Import)
     ↓
 ┌─────────────────────────────────────────────────────────┐
-│              simulation_generator.py                     │
+│     simulation_generator.py  (facade + process_site)     │
 │  ┌───────────────────────────────────────────────────┐  │
-│  │ Step 1: fetch_telemetry_data()                    │  │
+│  │ Step 1: fetch_telemetry_data()          [db.py]   │  │
 │  │   - Query database for GPS points                 │  │
 │  │   - Apply sampling interval                       │  │
 │  │   - Sort by machine, cycle, segment, interval     │  │
 │  └───────────────────────────────────────────────────┘  │
 │                          ↓                               │
 │  ┌───────────────────────────────────────────────────┐  │
-│  │ Step 2: create_roads_from_trajectories()          │  │
+│  │ Step 2: create_roads_from_trajectories() [facade] │  │
 │  │   - Group by machine                              │  │
 │  │   - Douglas-Peucker simplification                │  │
 │  │   - Node deduplication with tolerance             │  │
@@ -44,7 +46,7 @@ Telemetry Data (Database or Import)
 │  └───────────────────────────────────────────────────┘  │
 │                          ↓                               │
 │  ┌───────────────────────────────────────────────────┐  │
-│  │ Step 3: split_roads_at_intersections()            │  │
+│  │ Step 3: split_roads_at_intersections() [roads.py] │  │
 │  │   - Find critical nodes (intersections/overlaps)  │  │
 │  │   - Split roads at critical nodes                 │  │
 │  │   - Deduplicate shared segments                   │  │
@@ -52,15 +54,15 @@ Telemetry Data (Database or Import)
 │  └───────────────────────────────────────────────────┘  │
 │                          ↓                               │
 │  ┌───────────────────────────────────────────────────┐  │
-│  │ Step 4: detect_zones()                            │  │
+│  │ Step 4: detect_zones()              [zones.py]    │  │
 │  │   - Grid-based stop point clustering              │  │
-│  │   - Payload-based classification                  │  │
+│  │   - Transition-count classification               │  │
 │  │   - Road endpoint linking                         │  │
 │  │   - Output: load_zones[], dump_zones[]            │  │
 │  └───────────────────────────────────────────────────┘  │
 │                          ↓                               │
 │  ┌───────────────────────────────────────────────────┐  │
-│  │ Step 5: create_model()                            │  │
+│  │ Step 5: create_model()              [model.py]    │  │
 │  │   - Assemble complete model structure             │  │
 │  │   - Add default settings                          │  │
 │  │   - Calculate camera position                     │  │
@@ -73,6 +75,24 @@ model_{site_name}.json
 
 ### 1.2 Component Diagram
 
+The generator is decomposed into a package (`backend/scripts/simgen/`) with the following modules:
+
+| Module | Responsibilities |
+|--------|-----------------|
+| `constants.py` | Named constants (thresholds, defaults) |
+| `geometry.py` | Geometric helpers (Douglas-Peucker, polyline length, overlap ratio) |
+| `loaders.py` | File loading: machines, materials, zone assignments |
+| `db.py` | Database/DuckDB queries |
+| `roads.py` | `merge_overlapping_roads`, `split_roads_at_intersections`, `find_connected_components` |
+| `zones.py` | `detect_zones`, `convert_reader_zones_to_model` |
+| `routes.py` | `create_routes`, `update_zone_settings_for_routes` |
+| `operations.py` | `create_operations_structure`, trip analysis, material schedule building |
+| `model.py` | `create_model`, `create_service_stations_for_haulers` |
+| `specs.py` | DES spec generation |
+| `des.py` | DES inputs / events ledger |
+
+`simulation_generator.py` is a **thin facade** — it re-exports from each module via `from backend.scripts.simgen.X import *` and hosts `process_site()` plus `create_roads_from_trajectories()` (kept in the facade by design; see inline note at line 71).
+
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
 │                        Model Generation System                            │
@@ -80,11 +100,11 @@ model_{site_name}.json
 │                                                                           │
 │  ┌─────────────┐   ┌─────────────┐   ┌─────────────┐   ┌─────────────┐  │
 │  │ Data Source │   │Road Builder │   │Road Splitter│   │Zone Detector│  │
-│  │ ─────────── │   │ ─────────── │   │ ─────────── │   │ ─────────── │  │
+│  │  [db.py]    │   │  [facade]   │   │ [roads.py]  │   │ [zones.py]  │  │
 │  │ • Database  │──▶│ • Trajectory│──▶│ • Find      │──▶│ • Grid      │  │
 │  │ • Import    │   │   Grouping  │   │   Critical  │   │   Clustering│  │
-│  │   File      │   │ • Douglas-  │   │   Nodes     │   │ • Payload   │  │
-│  │             │   │   Peucker   │   │ • Split at  │   │   Analysis  │  │
+│  │   File      │   │ • Douglas-  │   │   Nodes     │   │ • Transition│  │
+│  │             │   │   Peucker   │   │ • Split at  │   │   Counting  │  │
 │  │             │   │ • Node      │   │   Intersect │   │ • Road Link │  │
 │  │             │   │   Dedup     │   │ • Dedup     │   │             │  │
 │  │             │   │             │   │   Shared    │   │             │  │
@@ -94,7 +114,7 @@ model_{site_name}.json
 │                                    ▼                                      │
 │                      ┌─────────────────────────┐                         │
 │                      │    Model Assembler      │                         │
-│                      │   ─────────────────     │                         │
+│                      │      [model.py]         │                         │
 │                      │   • Structure Builder   │                         │
 │                      │   • Settings Merger     │                         │
 │                      │   • Camera Calculator   │                         │
@@ -152,7 +172,7 @@ Data is sorted by `(machine_id, cycle_id, segment_id, interval)` to ensure corre
 
 ### 3.1 Road Network Generation
 
-**Function**: `create_roads_from_trajectories()`
+**Function**: `create_roads_from_trajectories()` — `backend/scripts/simulation_generator.py` (facade; kept there by design — see inline note at line 71)
 
 **Purpose**: Create road network from actual vehicle trajectories, ensuring nodes and roads follow the actual path of vehicles for accurate animation playback.
 
@@ -364,7 +384,7 @@ Final Road:
 
 ### 3.2 Road Intersection Splitting
 
-**Function**: `split_roads_at_intersections()`
+**Function**: `split_roads_at_intersections()` — `backend/scripts/simgen/roads.py`
 
 **Purpose**: Split roads at intersection and overlap points to ensure roads only share nodes at endpoints. This is required for proper route navigation and simulation.
 
@@ -558,9 +578,9 @@ Composition:
 
 ### 3.3 Zone Detection
 
-**Function**: `detect_zones()`
+**Function**: `detect_zones()` — `backend/scripts/simgen/zones.py`
 
-**Purpose**: Identify load and dump zones from stopped vehicle points using grid-based clustering and payload analysis.
+**Purpose**: Identify load and dump zones from stopped vehicle points using grid-based clustering and payload-transition analysis.
 
 #### Algorithm Steps
 
@@ -607,41 +627,41 @@ filtered_cells = {
 }
 ```
 
-##### Step 3: Classify Zones by Payload
+##### Step 3: Classify Zones by Payload Transitions
+
+Classification uses **payload transition counting** (M4) rather than a simple mean-payload threshold. Each machine's telemetry is walked in time order; when payload crosses `LOADED_PAYLOAD_THRESHOLD = 50%` (constants.py), the grid cell at that coordinate receives a `load` or `dump` tally:
 
 ```python
-LOAD_ZONE_THRESHOLD = 30   # Payload < 30% → Load Zone
-DUMP_ZONE_THRESHOLD = 70   # Payload > 70% → Dump Zone
+LOADED_PAYLOAD_THRESHOLD = 50  # constants.py
 
-for (grid_x, grid_y), data in filtered_cells.items():
-    avg_payload = sum(data['payloads']) / len(data['payloads'])
-    avg_z = sum(data['elevations']) / len(data['elevations'])
+# For each machine, walk telemetry in time order:
+if not prev_loaded and is_loaded:
+    transition_counts[cell_key]["load"] += 1   # empty→loaded = load event
+elif prev_loaded and not is_loaded:
+    transition_counts[cell_key]["dump"] += 1   # loaded→empty = dump event
 
-    if avg_payload < LOAD_ZONE_THRESHOLD:
-        # Truck is empty, waiting to load → LOAD ZONE
-        create_load_zone(grid_x, grid_y, avg_z)
-
-    elif avg_payload > DUMP_ZONE_THRESHOLD:
-        # Truck is full, waiting to dump → DUMP ZONE
-        create_dump_zone(grid_x, grid_y, avg_z)
+# Classification per cell (zones.py ~line 300):
+counts = transition_counts.get(cell_key, {"load": 0, "dump": 0})
+if counts["load"] != counts["dump"]:
+    is_load_zone = counts["load"] > counts["dump"]
+else:
+    # Fallback to mean payload only when no transitions observed
+    is_load_zone = avg_payload <= LOADED_PAYLOAD_THRESHOLD
 ```
+
+This approach correctly handles cells where trucks park after loading (high mean payload despite being a load zone). The mean-payload fallback is only used when no transitions are observed for a cell.
 
 **Classification Logic**:
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│                    Payload Analysis                          │
+│              Payload Transition Counting (primary)           │
 ├─────────────────────────────────────────────────────────────┤
 │                                                              │
-│   0%           30%                    70%           100%     │
-│   ├─────────────┼─────────────────────┼─────────────┤       │
-│   │  LOAD ZONE  │    UNDETERMINED     │  DUMP ZONE  │       │
-│   │             │     (ignored)       │             │       │
-│   │  Truck is   │                     │  Truck is   │       │
-│   │  empty,     │                     │  full,      │       │
-│   │  waiting    │                     │  waiting    │       │
-│   │  to load    │                     │  to dump    │       │
-│   └─────────────┴─────────────────────┴─────────────┘       │
+│  more load transitions  →  LOAD ZONE                        │
+│  more dump transitions  →  DUMP ZONE                        │
+│  equal transitions      →  fallback: avg_payload < 50%?     │
+│                                       yes → LOAD, no → DUMP  │
 │                                                              │
 └─────────────────────────────────────────────────────────────┘
 ```
@@ -701,9 +721,21 @@ zone_settings = {
     "outnode_ids": [nearest["node_id"]],
 }
 
+# Load zone (zones.py ~line 329):
 zone = {
-    "id": zone_id,
-    "name": f"Load zone {zone_id}" | f"Dump zone {zone_id}",
+    "id": load_id,
+    "name": f"Load zone {load_id}",   # auto-incrementing integer ids
+    "keys": "load_zones",
+    "is_generated": True,
+    "connector_zone_data": [],
+    "settings": zone_settings,
+    "detected_location": {"x": grid_x, "y": grid_y, "z": avg_z},
+}
+
+# Dump zone (zones.py ~line 343):
+zone = {
+    "id": dump_id,
+    "name": f"Dump zone {dump_id}",   # separate counter from load_id
     "is_generated": True,
     "connector_zone_data": [],
     "settings": zone_settings,
@@ -738,14 +770,27 @@ GPS Stop Points (speed ≤ 5 km/h):
 
 ### 3.4 Model Assembly
 
-**Function**: `create_model()`
+**Function**: `create_model()` — `backend/scripts/simgen/model.py`
 
-**Purpose**: Assemble complete model structure with nodes, roads, zones, and default settings.
+**Purpose**: Assemble complete model structure with nodes, roads, zones, haulers, loaders, routes, operations, and default settings.
 
 #### Model Structure
 
 ```python
-def create_model(nodes, roads, load_zones, dump_zones, version="2.0.51"):
+# model.py — create_model signature
+def create_model(
+    nodes, roads,
+    load_zones=None, dump_zones=None,
+    version="2.0.51",
+    machines=None,            # machine info from DB/import
+    machines_list=None,       # machine specs from machines.json
+    machines_with_events=None,# filter: only machines that have events
+    telemetry_data=None,      # raw telemetry (for hauler initial positions + trip analysis)
+    coordinates_in_meters=False,
+    material=DEFAULT_MATERIAL,         # "copper_ore"
+    density=DEFAULT_MATERIAL_DENSITY,  # 1960.19 kg/m³ fallback
+    zone_material_map=None,   # optional per-load-zone (material, density) overrides
+):
     model = {
         # Metadata
         "version": version,
@@ -768,19 +813,22 @@ def create_model(nodes, roads, load_zones, dump_zones, version="2.0.51"):
         # Settings (see full structure below)
         "settings": {...},
 
-        # Empty placeholders
-        "machine_list": {"haulers": [], "loaders": []},
+        # Machine list populated from machines + machines.json
+        "machine_list": {"haulers": [...], "loaders": [...]},
         "parameters": [],
         "trolleys": [],
-        "chargers": [],
-        "service_stations": [],
-        "routes": [],
-        "haulers": [],
-        "loaders": [],
+        "chargers": [],         # fuel zones, auto-created at service station nodes
+        "service_stations": [], # created at network center nodes
+        "routes": routes,       # created by routes.py create_routes()
+        "haulers": [...],       # one per machine_id, initial_position=2 (service zone)
+        "loaders": [...],       # one per load_zone
         "simulates": [],
         "esses": [],
         "batteries": [],
         "crushers": [],
+
+        # Operations (material schedules) — created by operations.py
+        "operations": create_operations_structure(...),
 
         # Camera
         "cameraPosition": {...},
@@ -936,9 +984,8 @@ if nodes:
 |-----------|---------|------|-------------|
 | `grid_size` | 10.0 | meters | Grid cell size for clustering |
 | `min_stop_count` | 20 | points | Minimum stops to form zone |
-| `max_zone_distance` | 100 | meters | Max distance from zone to road |
-| `load_threshold` | 30 | % | Max payload for load zone |
-| `dump_threshold` | 70 | % | Min payload for dump zone |
+| `max_zone_distance` | 100 | meters | Max distance from zone to road endpoint (`ZONE_TO_ROAD_MAX_DIST_M`; 200m for Reader.py conversion) |
+| `loaded_payload_threshold` | 50 | % | Boundary used for transition detection and mean-payload fallback (`LOADED_PAYLOAD_THRESHOLD`) |
 
 ### 5.3 Data Fetching Parameters
 
@@ -994,8 +1041,8 @@ if nodes:
 |------|-------------|-----------|
 | **Road Connection Required** | Zones must link to road endpoint | Navigation requirement |
 | **Minimum Stop Count** | ≥20 stops required | Filter noise |
-| **Payload-Based Classification** | <30% = Load, >70% = Dump | Business logic |
-| **Maximum Distance** | Zone must be within 100m of road | Realistic connectivity |
+| **Transition-Count Classification** | More load transitions → Load zone; more dump transitions → Dump zone; tie → mean payload < 50% = Load | Correctly handles post-load high-payload stops (M4 fix) |
+| **Maximum Distance** | Zone must be within 100m of road (grid-based detect_zones); 200m for Reader.py conversion | Realistic connectivity |
 
 ### 6.3 Coordinate Rules
 
@@ -1057,14 +1104,22 @@ python scripts/simulation_generator.py --all-sites
 
 ### 8.2 Programmatic Usage
 
+All symbols are importable from either the facade or their owning simgen module:
+
 ```python
+# From the facade (re-exports everything via `from simgen.X import *`)
 from backend.scripts.simulation_generator import (
-    fetch_telemetry_data,
-    create_roads_from_trajectories,
-    split_roads_at_intersections,
-    detect_zones,
-    create_model,
+    fetch_telemetry_data,            # db.py
+    create_roads_from_trajectories,  # facade (simulation_generator.py)
+    split_roads_at_intersections,    # roads.py
+    detect_zones,                    # zones.py
+    create_model,                    # model.py
 )
+
+# Or directly from the simgen package:
+from backend.scripts.simgen.roads import split_roads_at_intersections
+from backend.scripts.simgen.zones import detect_zones
+from backend.scripts.simgen.model import create_model
 
 # 1. Fetch telemetry data
 telemetry = fetch_telemetry_data(cursor, machine_ids, limit=100000)
@@ -1157,13 +1212,22 @@ def detect_road_network(all_points, grid_size=5.0, min_density=3):
 
 ---
 
-*Document Version: 1.1*
-*Last Updated: 2026-02-08*
-*Source: simulation_generator.py analysis*
+*Document Version: 1.2*
+*Last Updated: 2026-06-26*
+*Source: backend/scripts/simgen/ package (model.py, zones.py, roads.py, routes.py, operations.py, constants.py) + simulation_generator.py facade*
 
 ---
 
 ## Changelog
+
+### Version 1.2 (2026-06-26)
+- Updated architecture (§1.1, §1.2) to reflect the `backend/scripts/simgen/` package decomposition; attributed each step to its owning module
+- Updated §3.3 (Zone Detection) to document M4 transition-count classification algorithm; replaced stale 30%/70% threshold logic with actual `LOADED_PAYLOAD_THRESHOLD = 50%` + transition-counting
+- Corrected zone object structure in Step 5 (separate `load_id`/`dump_id` counters; `keys` field on load zones)
+- Updated §5.2 zone detection parameters table (replaced stale `load_threshold`/`dump_threshold` with `loaded_payload_threshold = 50`)
+- Updated §6.2 zone rule to reflect transition-count classification
+- Updated §8.2 programmatic usage to show both import paths (facade and simgen package)
+- Updated §3.4 `create_model()` signature to show current arguments (material, density, zone_material_map, machines, etc.)
 
 ### Version 1.1 (2026-02-08)
 - Added `split_roads_at_intersections()` algorithm (Section 3.2)
