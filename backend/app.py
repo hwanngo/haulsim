@@ -515,6 +515,16 @@ def _remove_subscriber(key: str, q: Queue):
         sse_subscribers[key].remove(q)
 
 
+@get("/api/materials")
+async def get_materials() -> Response:
+    """Get list of available materials derived from the module-level MATERIALS catalog."""
+    mats = MATERIALS.get("materials", []) if MATERIALS else []
+    return _json({"materials": [
+        {"name": m["name"], "display_name": m.get("display_name", m["name"])}
+        for m in mats
+    ]})
+
+
 @get("/api/sites")
 async def get_sites() -> Response:
     """Get list of available sites."""
@@ -1023,6 +1033,7 @@ async def health_check() -> Response:
 
 app = Litestar(
     route_handlers=[
+        get_materials,
         get_sites,
         export_files,
         get_export_status_endpoint,

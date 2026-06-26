@@ -234,5 +234,25 @@ class TestExportMaterialValidation(unittest.TestCase):
         self.assertTrue(captured.get("started"), "Background thread should have started")
 
 
+class TestMaterialsEndpoint(unittest.TestCase):
+    """Task 1 (C): GET /api/materials returns the 5 materials with name+display_name."""
+
+    def test_materials_endpoint_lists_materials(self):
+        from litestar.testing import TestClient
+
+        with TestClient(app=app_module.app) as client:
+            resp = client.get("/api/materials")
+
+        self.assertEqual(resp.status_code, 200, resp.text)
+        mats = resp.json()["materials"]
+        names = {m["name"] for m in mats}
+        self.assertGreaterEqual(
+            names,
+            {"copper_ore", "iron_ore", "gold_ore", "coal", "overburden"},
+        )
+        for m in mats:
+            self.assertIn("display_name", m, f"missing display_name in {m}")
+
+
 if __name__ == "__main__":
     unittest.main()
