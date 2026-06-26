@@ -160,6 +160,11 @@ export default function ExportPanel() {
   // Advanced settings (collapsed by default)
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [config, setConfig] = useState<ExportConfig>({ ...DEFAULT_CONFIG })
+  // Raw text being typed into a numeric field. While a key is present here the
+  // field shows the in-progress string (so it can be empty / partial like "3.");
+  // a valid number is committed to `config` live, and on blur an empty/invalid
+  // field resets to its DEFAULT_CONFIG value. Absent key → show committed config.
+  const [configDraft, setConfigDraft] = useState<Partial<Record<keyof ExportConfig, string>>>({})
 
   // Export-type toggles
   const [exportModel, setExportModel] = useState(true)
@@ -446,14 +451,16 @@ export default function ExportPanel() {
       <input
         id={`cfg-${key}`}
         type="number"
-        value={config[key] as number}
+        value={configDraft[key] ?? String(config[key])}
         onChange={(e) => {
-          if (e.target.value.trim() === '') {
-            setConfig((prev) => ({ ...prev, [key]: DEFAULT_CONFIG[key] }))
-            return
+          const text = e.target.value
+          // Keep the raw text so the field can be empty / partial while editing.
+          setConfigDraft((prev) => ({ ...prev, [key]: text }))
+          // Commit a valid number live so a submit without blur isn't stale.
+          if (text.trim() !== '') {
+            const val = isInt ? parseInt(text, 10) : parseFloat(text)
+            if (!isNaN(val)) setConfig((prev) => ({ ...prev, [key]: val }))
           }
-          const val = isInt ? parseInt(e.target.value, 10) : parseFloat(e.target.value)
-          if (!isNaN(val)) setConfig((prev) => ({ ...prev, [key]: val }))
         }}
         style={{
           width: '100%',
@@ -466,7 +473,21 @@ export default function ExportPanel() {
           outline: 'none',
         }}
         onFocus={(e) => (e.target.style.borderColor = '#0067B8')}
-        onBlur={(e) => (e.target.style.borderColor = '#E5E7EB')}
+        onBlur={(e) => {
+          e.target.style.borderColor = '#E5E7EB'
+          const text = e.target.value
+          const val = isInt ? parseInt(text, 10) : parseFloat(text)
+          // Empty or unparseable on blur → fall back to the default (no stale value).
+          if (text.trim() === '' || isNaN(val)) {
+            setConfig((prev) => ({ ...prev, [key]: DEFAULT_CONFIG[key] }))
+          }
+          // Drop the draft so the field reflects the committed config again.
+          setConfigDraft((prev) => {
+            const next = { ...prev }
+            delete next[key]
+            return next
+          })
+        }}
       />
       <Text fontSize="xs" color="muted" mt="0.5">
         {helper}

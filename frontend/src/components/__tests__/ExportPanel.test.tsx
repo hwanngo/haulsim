@@ -174,4 +174,45 @@ describe('ExportPanel', () => {
     // Retry button present
     expect(screen.getByRole('button', { name: /Retry/i })).toBeInTheDocument()
   })
+
+  it('advanced numeric field can be cleared and retyped, and resets to default on empty blur', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input: RequestInfo | URL) => {
+      const u = String(input)
+      if (u.includes('/api/sites')) {
+        return Promise.resolve(new Response(JSON.stringify({
+          sites: [{ site_name: 'S1', site_short: 'S', site_id: 1 }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+      }
+      if (u.includes('/api/materials')) {
+        return Promise.resolve(new Response(JSON.stringify({
+          materials: [{ name: 'copper_ore', display_name: 'Copper Ore' }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+      }
+      return Promise.reject(new Error(`Unexpected fetch: ${u}`))
+    })
+
+    const user = userEvent.setup()
+    renderWithChakra(<ExportPanel />)
+
+    // Open the collapsed Advanced Settings panel.
+    await user.click(screen.getByRole('button', { name: /Advanced Settings/i }))
+
+    const limit = await screen.findByLabelText('Limit')
+    // Default seeds the field (DEFAULT_CONFIG.limit = 100000).
+    expect(limit).toHaveValue(100000)
+
+    // Clearing must leave the field EMPTY (the regression: it used to snap back
+    // to the default the instant it was cleared, making retyping impossible).
+    await user.clear(limit)
+    expect(limit).toHaveValue(null) // empty number input
+
+    // And a fresh value can be typed in.
+    await user.type(limit, '250')
+    expect(limit).toHaveValue(250)
+
+    // Clearing then blurring resets to the default (no stale value).
+    await user.clear(limit)
+    await user.tab()
+    expect(limit).toHaveValue(100000)
+  })
 })
