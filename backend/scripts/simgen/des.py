@@ -7,6 +7,7 @@ from backend.scripts.simgen.constants import *  # noqa: F401, F403
 from backend.scripts.simgen.specs import _create_default_hauler_spec, _create_default_loader_spec
 from backend.scripts.simgen.operations import (
     analyze_hauler_trips_from_telemetry,
+    build_machine_id_to_hauler_group,
     create_material_schedule_from_trips,
 )
 
@@ -742,6 +743,17 @@ def create_des_inputs(
             "uid": 1002,
         })
 
+    # Compute machine_id -> hauler_group mapping using the SAME basis as the DES
+    # hauler-id loop above (events-only filter, machines.items() insertion order,
+    # no model-name filter).  This is passed to _create_des_operations so that
+    # create_material_schedule_from_trips uses the correct DES hauler id as the
+    # hauler_group_id — fixing B-acc-1.
+    des_mid_to_group = build_machine_id_to_hauler_group(
+        machines,
+        machines_with_events=machines_with_events,
+        model_name_to_machine_list_id=None,  # DES hauler loop applies no model-name filter
+    )
+
     # Build DES Inputs structure
     des_inputs = {
         "version": "CAT_2.0.2",
@@ -863,6 +875,7 @@ def create_des_inputs(
             model_dump_zones=dump_zones,
             telemetry_data=telemetry_data,
             coordinates_in_meters=coordinates_in_meters,
+            machine_id_to_hauler_group=des_mid_to_group,
             model_routes=model.get("routes", []),
             material=material,
             density=density,

@@ -66,5 +66,218 @@ class TestHaulerGroupHelper(unittest.TestCase):
         self.assertEqual(m, {})
 
 
+class TestBAcc1SemanticNumbering(unittest.TestCase):
+    """
+    B-acc-1: DES schedule hauler_group_id must use the same numbering basis as
+    the DES hauler `id` loop — machines.items() insertion order with events-only
+    filter (no model-name filter).
+
+    Exercises two divergence axes via create_des_inputs (the real code path):
+      (i) machines.items() order != sorted(machine_id) order
+      (ii) a machine present in `machines` WITH events but producing no trips
+           (shifts IDs of later machines in the DES hauler loop)
+
+    Pre-fix: _create_des_operations is called WITHOUT machine_id_to_hauler_group,
+    so create_material_schedule_from_trips falls back to sorted(trips_by_machine.keys())
+    giving WRONG group numbering. This test FAILS pre-fix.
+    Post-fix: create_des_inputs computes and passes mid_to_group matching DES hauler ids.
+    """
+
+    def _make_telemetry_for_machine(self, machine_id, lz_x, lz_y, dz_x, dz_y):
+        """
+        Create minimal telemetry tuples (matching analyze_hauler_trips_from_telemetry format)
+        for one complete trip: empty → load → dump → empty.
+
+        Tuple format: (machine_id[0], seg[1], cyc[2], ts[3], easting_m[4], northing_m[5],
+                       elev_m[6], ...[7..12], payload_pct[13])
+        """
+        # Row 0: at load zone, empty (will become loaded)
+        # Row 1: at load zone, loaded (triggers LOAD transition → records lz)
+        # Row 2: at dump zone, empty (triggers DUMP transition → records dz & completes trip)
+        pad = [0] * 7  # indices 6..12
+        return [
+            (machine_id, 1, 1, 1, lz_x, lz_y) + tuple(pad) + (30.0,),   # empty at lz
+            (machine_id, 1, 1, 2, lz_x, lz_y) + tuple(pad) + (80.0,),   # loaded at lz → LOAD
+            (machine_id, 1, 1, 3, dz_x, dz_y) + tuple(pad) + (10.0,),   # empty at dz → DUMP
+        ]
+
+    def _minimal_model(self, lz_x, lz_y, lz_name, dz_x, dz_y, dz_name):
+        """Build the minimal model dict expected by create_des_inputs."""
+        return {
+            "nodes": [{"id": 1, "coords": [0, 0, 0]}],
+            "roads": [],
+            "load_zones": [{"id": 1, "name": lz_name, "detected_location": {"x": lz_x, "y": lz_y}}],
+            "dump_zones": [{"id": 1, "name": dz_name, "detected_location": {"x": dz_x, "y": dz_y}},
+                           {"id": 2, "name": dz_name + "2", "detected_location": {"x": dz_x + 100, "y": dz_y}}],
+            "routes": [],
+        }
+
+    def test_hauler_group_id_axis_i_nonSorted_insertion_order(self):
+        """
+        Axis (i): machines.items() insertion order != sorted(machine_id) order.
+
+        machines: {30: ..., 10: ..., 20: ...}   (insertion: 30, 10, 20)
+        machines_with_events: {10, 20, 30}
+
+        DES hauler-id loop (events-only, insertion order):
+          30 -> hauler_id=1
+          10 -> hauler_id=2
+          20 -> hauler_id=3
+
+        Trips: machine 30 → Dump_A (id=1), machine 10 → Dump_A2 (id=2).
+        sorted fallback: sorted([10, 30]) = [10, 30] → {10:1, 30:2}
+          → 30's trips get group 2 (WRONG; DES hauler for 30 has id=1)
+          → 10's trips get group 1 (WRONG; DES hauler for 10 has id=2)
+
+        Post-fix: group IDs match DES hauler ids.
+        """
+        machines = {
+            30: {"type_name": "CAT 793F CMD", "name": "Hauler_30"},
+            10: {"type_name": "CAT 793F CMD", "name": "Hauler_10"},
+            20: {"type_name": "CAT 793F CMD", "name": "Hauler_20"},
+        }
+        machines_with_events = {10, 20, 30}
+
+        # Machine 30 trips to Dump_A (id=1), machine 10 trips to Dump_A2 (id=2)
+        # Zones at distinct positions; telemetry in meters (coordinates_in_meters=True)
+        lz_x, lz_y = 0.0, 0.0
+        dz_a_x, dz_a_y = 200.0, 0.0    # Dump_A → id=1
+        dz_a2_x, dz_a2_y = 300.0, 0.0  # Dump_A2 → id=2
+
+        model = {
+            "nodes": [{"id": 1, "coords": [0, 0, 0]}],
+            "roads": [],
+            "load_zones": [{"id": 1, "name": "Pit1", "detected_location": {"x": lz_x, "y": lz_y, "z": 0.0}}],
+            "dump_zones": [
+                {"id": 1, "name": "Dump_A", "detected_location": {"x": dz_a_x, "y": dz_a_y, "z": 0.0}},
+                {"id": 2, "name": "Dump_A2", "detected_location": {"x": dz_a2_x, "y": dz_a2_y, "z": 0.0}},
+            ],
+            "routes": [],
+        }
+
+        pad = [0] * 7
+        telem_30 = [
+            (30, 1, 1, 1, lz_x, lz_y) + tuple(pad) + (20.0,),
+            (30, 1, 1, 2, lz_x, lz_y) + tuple(pad) + (80.0,),   # LOAD
+            (30, 1, 1, 3, dz_a_x, dz_a_y) + tuple(pad) + (10.0,),  # DUMP → Dump_A
+        ]
+        telem_10 = [
+            (10, 1, 1, 1, lz_x, lz_y) + tuple(pad) + (20.0,),
+            (10, 1, 1, 2, lz_x, lz_y) + tuple(pad) + (80.0,),   # LOAD
+            (10, 1, 1, 3, dz_a2_x, dz_a2_y) + tuple(pad) + (10.0,),  # DUMP → Dump_A2
+        ]
+        telemetry_data = telem_30 + telem_10
+
+        des = sg.create_des_inputs(
+            model=model,
+            machines=machines,
+            site_name="TestSite",
+            machines_with_events=machines_with_events,
+            telemetry_data=telemetry_data,
+            coordinates_in_meters=True,
+        )
+
+        # Extract haulers: map hauler.name -> hauler.id (DES id)
+        haulers = des.get("haulers", [])
+        hauler_id_by_name = {h["name"]: h["id"] for h in haulers}
+        # Haulers in insertion order: 30→id=1, 10→id=2, 20→id=3
+        self.assertEqual(hauler_id_by_name.get("Hauler_30"), 1,
+                         "Machine 30 must be DES hauler id=1 (insertion order)")
+        self.assertEqual(hauler_id_by_name.get("Hauler_10"), 2,
+                         "Machine 10 must be DES hauler id=2 (insertion order)")
+
+        # Extract material schedule
+        sched = des["operations"]["material_schedules"]["all_material_schedule"][0]["data"]
+        sched_by_dump = {item["dump_zone"]: item["hauler_group_id"] for item in sched}
+
+        # Machine 30 (DES hauler id=1) → Dump_A → schedule must say group=1
+        self.assertEqual(sched_by_dump.get("Dump_A"), 1,
+                         "Dump_A trips from machine 30 must have hauler_group_id=1 (DES hauler id for 30)")
+        # Machine 10 (DES hauler id=2) → Dump_A2 → schedule must say group=2
+        self.assertEqual(sched_by_dump.get("Dump_A2"), 2,
+                         "Dump_A2 trips from machine 10 must have hauler_group_id=2 (DES hauler id for 10)")
+
+    def test_hauler_group_id_axis_ii_intermediate_machine_shifts_ids(self):
+        """
+        Axis (ii): machine 20 is in machines with events but produces no trips.
+        Its presence in the DES hauler-id loop shifts machine 30's hauler id.
+
+        machines: {10: ..., 20: ..., 30: ...}  (sorted insertion order)
+        machines_with_events: {10, 20, 30}
+
+        DES hauler-id loop:
+          10 -> hauler_id=1
+          20 -> hauler_id=2
+          30 -> hauler_id=3
+
+        Trips: machine 10 → Dump_A, machine 30 → Dump_B.
+        sorted fallback: sorted([10, 30]) = [10, 30] → {10:1, 30:2}
+          → 30's trips get group 2 (WRONG; DES hauler for 30 has id=3)
+
+        Post-fix: 30's trips get group=3.
+        """
+        machines = {
+            10: {"type_name": "CAT 793F CMD", "name": "Hauler_10"},
+            20: {"type_name": "CAT 793F CMD", "name": "Hauler_20"},  # no trips; shifts 30's id
+            30: {"type_name": "CAT 793F CMD", "name": "Hauler_30"},
+        }
+        machines_with_events = {10, 20, 30}
+
+        lz_x, lz_y = 0.0, 0.0
+        dz_a_x, dz_a_y = 200.0, 0.0
+        dz_b_x, dz_b_y = 300.0, 0.0
+
+        model = {
+            "nodes": [{"id": 1, "coords": [0, 0, 0]}],
+            "roads": [],
+            "load_zones": [{"id": 1, "name": "Pit1", "detected_location": {"x": lz_x, "y": lz_y, "z": 0.0}}],
+            "dump_zones": [
+                {"id": 1, "name": "Dump_A", "detected_location": {"x": dz_a_x, "y": dz_a_y, "z": 0.0}},
+                {"id": 2, "name": "Dump_B", "detected_location": {"x": dz_b_x, "y": dz_b_y, "z": 0.0}},
+            ],
+            "routes": [],
+        }
+
+        pad = [0] * 7
+        telem_10 = [
+            (10, 1, 1, 1, lz_x, lz_y) + tuple(pad) + (20.0,),
+            (10, 1, 1, 2, lz_x, lz_y) + tuple(pad) + (80.0,),
+            (10, 1, 1, 3, dz_a_x, dz_a_y) + tuple(pad) + (10.0,),
+        ]
+        telem_30 = [
+            (30, 1, 1, 1, lz_x, lz_y) + tuple(pad) + (20.0,),
+            (30, 1, 1, 2, lz_x, lz_y) + tuple(pad) + (80.0,),
+            (30, 1, 1, 3, dz_b_x, dz_b_y) + tuple(pad) + (10.0,),
+        ]
+        telemetry_data = telem_10 + telem_30
+
+        des = sg.create_des_inputs(
+            model=model,
+            machines=machines,
+            site_name="TestSite",
+            machines_with_events=machines_with_events,
+            telemetry_data=telemetry_data,
+            coordinates_in_meters=True,
+        )
+
+        haulers = des.get("haulers", [])
+        hauler_id_by_name = {h["name"]: h["id"] for h in haulers}
+        # Machine 20 is in machines_with_events → DES assigns it hauler id=2
+        self.assertEqual(hauler_id_by_name.get("Hauler_10"), 1)
+        self.assertEqual(hauler_id_by_name.get("Hauler_20"), 2)
+        self.assertEqual(hauler_id_by_name.get("Hauler_30"), 3,
+                         "Machine 30 DES hauler id must be 3 (20 is in events, takes id=2)")
+
+        sched = des["operations"]["material_schedules"]["all_material_schedule"][0]["data"]
+        sched_by_dump = {item["dump_zone"]: item["hauler_group_id"] for item in sched}
+
+        # Machine 10 (DES hauler id=1) → Dump_A
+        self.assertEqual(sched_by_dump.get("Dump_A"), 1,
+                         "Dump_A trips from machine 10 must have hauler_group_id=1")
+        # Machine 30 (DES hauler id=3) → Dump_B; sorted fallback would say 2
+        self.assertEqual(sched_by_dump.get("Dump_B"), 3,
+                         "Dump_B trips from machine 30 must have hauler_group_id=3 (DES hauler id for 30)")
+
+
 if __name__ == "__main__":
     unittest.main()
