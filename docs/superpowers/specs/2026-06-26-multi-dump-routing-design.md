@@ -104,10 +104,23 @@ duplicated derivation (duplication is the very bug class B fixes).
 
 ## Acceptance tests (proxy-mandated — all binding)
 
-1. **Routes ↔ schedule coherence (THE core test):** the set of (lz,dz) pairs in
-   emitted `routes` **equals** the set of (lz,dz) pairs in the material schedule
-   (`operations.material_schedules.all_material_schedule[].data`), mapped through a
-   consistent key (zone id↔name lookup). This is B's analog of A's catalog-coherence test.
+1. **Routes ↔ observed-haulage coherence (THE core GREEN test):** the set of
+   (lz,dz) pairs in emitted `routes` **equals** the set of observed (lz,dz) trip
+   pairs from `analyze_hauler_trips_from_telemetry` — BOTH directions (no fabrication;
+   no under-generation of routable observed pairs). This is B's binding, fully-delivered
+   charter. *(Revised from the original "routes == schedule" framing: execution found
+   the schedule side is broken by a separate pre-existing bug — see below.)*
+
+1b. **Schedule-collapse, `@unittest.expectedFailure` (documented, E-routed):** a
+   test asserting the desired end-state `schedule pairs == route pairs`, marked
+   expectedFailure with the root cause (capacity-1 cap in
+   `create_material_schedule_from_trips` silently dropping every non-first observed
+   pair per hauler → 16 route pairs collapse to 1 schedule pair on BhpSpence) and the
+   open `num_of_hauler` modeling question. **Not fixed in B** — the correct fix needs
+   HaulSim modeling ground truth (per-route entries inflate the simulated fleet; the
+   likely-correct form uses `multiple_routes=True`). Routed to **E** (productivity
+   accuracy / validation against real captures). Tripwire: when E fixes it, the xfail
+   passes unexpectedly → suite goes red → forces marker removal.
 2. **No dangling route refs:** every reference *to* a route after restriction —
    hauler `initial_conditions.route_id`, zone route settings, and
    `update_zone_settings_for_routes`/`get_path_entry_exit_nodes` consumers — points

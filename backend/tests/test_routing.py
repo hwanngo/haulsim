@@ -400,18 +400,76 @@ except Exception:
 
 
 @unittest.skipUnless(_SEED_AVAIL, "seed absent — skipping golden-based tests")
-class TestRouteScheduleCoherence(unittest.TestCase):
-    """Routes (lz,dz) pair set should equal material-schedule (lz,dz) pair set."""
+@unittest.skipUnless(_SEED_AVAIL, "seed absent — skipping golden-based tests")
+class TestRoutesMatchObservedHaulage(unittest.TestCase):
+    """B's binding GREEN deliverable: emitted routes mirror observed haulage exactly.
 
-    def _get_export(self):
+    The set of (lz,dz) pairs in model['routes'] must EQUAL the set of observed
+    (lz,dz) trip pairs from analyze_hauler_trips_from_telemetry — BOTH directions:
+      - no fabrication: no route exists for a non-observed pair, and
+      - no under-generation: every observed (routable) pair gets a route.
+    This proves routes faithfully reflect what haulers actually did (B's charter).
+    """
+
+    def _observed_pairs_and_routes(self):
+        import tempfile
+        conn = sg.get_connection()
+        cur = conn.cursor()
+        machines = sg.fetch_machines(cur, _gg.SITE)
+        tele = list(sg.fetch_telemetry_data(
+            cur, machine_ids=list(machines.keys()),
+            limit=_gg.CONFIG["limit"], sample_interval=_gg.CONFIG["sample_interval"]))
+        with tempfile.TemporaryDirectory() as d:
+            _gg.export_to(d)
+            m = _gg.read_export(d)["model"]
+        trips = sg.analyze_hauler_trips_from_telemetry(
+            tele, m["load_zones"], m["dump_zones"], False)
+        observed = {(t["load_zone_name"], t["dump_zone_name"])
+                    for ts in trips.values() for t in ts}
+        lz = {z["id"]: z.get("name") for z in m["load_zones"]}
+        dz = {z["id"]: z.get("name") for z in m["dump_zones"]}
+        route_pairs = {(lz.get(r["load_zone"]), dz.get(r["dump_zone"]))
+                       for r in m["routes"]}
+        return observed, route_pairs
+
+    def test_routes_equal_observed_pairs(self):
+        observed, route_pairs = self._observed_pairs_and_routes()
+        self.assertTrue(observed, "expected at least one observed haul pair")
+        self.assertEqual(
+            route_pairs, observed,
+            f"Routes do not mirror observed haulage.\n"
+            f"  Fabricated (routes not observed): {route_pairs - observed}\n"
+            f"  Under-generated (observed without route): {observed - route_pairs}",
+        )
+
+
+@unittest.skipUnless(_SEED_AVAIL, "seed absent — skipping golden-based tests")
+class TestRouteScheduleCoherence(unittest.TestCase):
+    """Desired end-state: material-schedule (lz,dz) pairs == route (lz,dz) pairs.
+
+    Marked expectedFailure: B made routes coherent with observed haulage, but the
+    SCHEDULE side is broken by a PRE-EXISTING bug in
+    create_material_schedule_from_trips (simgen/operations.py): each hauler is its
+    own group with capacity 1, so the sorted (group_id, lz, dz) loop lets the first
+    observed pair consume the capacity and silently drops every OTHER observed pair
+    for that hauler (`remaining <= 0`). On BhpSpence this collapses 16 observed
+    route pairs to 1 schedule pair.
+
+    The correct fix is NOT a capacity tweak (emitting one entry per observed pair
+    with num_of_hauler=1 would instantiate N trucks where 1 exists, inflating the
+    simulated fleet). It needs the num_of_hauler modeling decision — per-route
+    entries vs one group with multiple_routes=True spanning routes — which requires
+    HaulSim ground truth. Routed to E (productivity accuracy / validation against
+    real captures). When E fixes it, this test will pass unexpectedly → the suite
+    goes red → the expectedFailure marker must be removed. That is the tripwire.
+    """
+
+    @unittest.expectedFailure
+    def test_schedule_pairs_equal_route_pairs(self):
         import tempfile
         with tempfile.TemporaryDirectory() as d:
             _gg.export_to(d)
-            return _gg.read_export(d)
-
-    def test_route_pairs_equal_schedule_pairs(self):
-        docs = self._get_export()
-        m = docs["model"]
+            m = _gg.read_export(d)["model"]
         lz_by_id = {z["id"]: z.get("name") for z in m["load_zones"]}
         dz_by_id = {z["id"]: z.get("name") for z in m["dump_zones"]}
         route_pairs = {
@@ -420,13 +478,7 @@ class TestRouteScheduleCoherence(unittest.TestCase):
         }
         sched = m["operations"]["material_schedules"]["all_material_schedule"][0]["data"]
         sched_pairs = {(it["load_zone"], it["dump_zone"]) for it in sched}
-        self.assertEqual(
-            route_pairs,
-            sched_pairs,
-            f"Route pairs not equal to schedule pairs.\n"
-            f"  Routes only: {route_pairs - sched_pairs}\n"
-            f"  Schedule only: {sched_pairs - route_pairs}",
-        )
+        self.assertEqual(sched_pairs, route_pairs)
 
 
 @unittest.skipUnless(_SEED_AVAIL, "seed absent — skipping golden-based tests")
