@@ -54,7 +54,10 @@ from backend.scripts.simulation_generator import (
     process_site,
     load_machine_templates,
     load_machines_list,
+    load_materials,
+    validate_material_name,
     DEFAULT_CONFIG,
+    DEFAULT_MATERIAL,
 )
 
 # Restrict CORS to the known frontend origin(s) (M1). Override with CORS_ORIGINS
@@ -99,6 +102,10 @@ MACHINES_LIST_PATH = os.path.join(
     REFERENCE_DATA_PATH,
     "machines.json"
 )
+
+# Materials reference data (loaded once; empty dict means validation is skipped)
+MATERIALS_PATH = os.path.join(REFERENCE_DATA_PATH, "materials.json")
+MATERIALS = load_materials(MATERIALS_PATH)
 
 # Status stores. NOTE: in-memory + single-process only — a multi-worker ASGI
 # deployment would not share these. Mutated from daemon threads, so guard with a
@@ -321,6 +328,7 @@ def process_import_and_export(
             export_model=export_model,
             export_simulation=export_simulation,
             export_routes_excel=export_routes_excel,
+            material=config.get('material', DEFAULT_MATERIAL),
         )
 
         print(f"\n[Import] process_site returned: {result is not None}", flush=True)
@@ -366,6 +374,7 @@ def process_export(
     export_model: bool = True,
     export_simulation: bool = True,
     export_routes_excel: bool = False,
+    material: str = DEFAULT_MATERIAL,
 ):
     """Process export in background thread."""
     try:
@@ -413,6 +422,7 @@ def process_export(
                     export_model=export_model,
                     export_simulation=export_simulation,
                     export_routes_excel=export_routes_excel,
+                    material=material,
                 )
 
                 if result:
@@ -547,6 +557,15 @@ async def export_files(data: Dict[str, Any]) -> Response:
         if not export_model and not export_simulation and not export_routes_excel:
             return _json({"error": "At least one export type must be selected"}, 400)
 
+        # Validate material name before starting the background job (Task 4).
+        # Omitted or falsy material defaults to DEFAULT_MATERIAL (not an error).
+        material = (config or {}).get("material") or DEFAULT_MATERIAL
+        if MATERIALS:
+            try:
+                material = validate_material_name(material, MATERIALS)
+            except ValueError as e:
+                return _json({"error": str(e)}, 400)
+
         # Start export in background thread
         thread = threading.Thread(
             target=process_export,
@@ -565,6 +584,7 @@ async def export_files(data: Dict[str, Any]) -> Response:
                 export_model,
                 export_simulation,
                 export_routes_excel,
+                material,
             )
         )
         thread.daemon = True
@@ -801,6 +821,16 @@ async def import_files(request: Request) -> Response:
             # At least one type must be selected
             if not export_model and not export_simulation and not export_routes_excel:
                 return _json({"error": "At least one export type must be selected"}, 400)
+
+            # Validate material name before any file work (Task 4).
+            # Omitted or falsy material defaults to DEFAULT_MATERIAL (not an error).
+            import_material = form.get("material") or DEFAULT_MATERIAL
+            if MATERIALS:
+                try:
+                    import_material = validate_material_name(import_material, MATERIALS)
+                except ValueError as e:
+                    return _json({"error": str(e)}, 400)
+            config["material"] = import_material
 
         # Validate parser executable
         if not EXECUTE_FILE_PATH or not os.path.exists(EXECUTE_FILE_PATH):

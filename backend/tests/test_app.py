@@ -184,5 +184,55 @@ class TestM1SecureFilename(unittest.TestCase):
         self.assertNotIn("\\", name)
 
 
+class TestExportMaterialValidation(unittest.TestCase):
+    """Task 4: material validation returns 400 for unknown material names."""
+
+    def test_export_unknown_material_returns_400(self):
+        """Unknown material in export config → HTTP 400 listing valid names."""
+        from litestar.testing import TestClient
+
+        with TestClient(app=app_module.app) as client:
+            resp = client.post(
+                "/api/export",
+                json={
+                    "site_name": "AnySite",
+                    "config": {"material": "unobtainium"},
+                },
+            )
+
+        self.assertEqual(resp.status_code, 400, resp.text)
+        self.assertIn("copper_ore", resp.text)
+
+    def test_export_omitted_material_is_not_error(self):
+        """Omitted material → default (no 400); background job starts → 202."""
+        from litestar.testing import TestClient
+
+        captured = {}
+
+        def fake_thread(target=None, args=(), **kwargs):
+            captured["started"] = True
+
+            class _T:
+                daemon = True
+
+                def start(self):
+                    pass
+
+            return _T()
+
+        with mock.patch.object(app_module, "get_export_status",
+                               return_value={"status": "idle"}), \
+                mock.patch.object(app_module.threading, "Thread",
+                                  side_effect=fake_thread):
+            with TestClient(app=app_module.app) as client:
+                resp = client.post(
+                    "/api/export",
+                    json={"site_name": "AnySite"},
+                )
+
+        self.assertNotEqual(resp.status_code, 400, resp.text)
+        self.assertTrue(captured.get("started"), "Background thread should have started")
+
+
 if __name__ == "__main__":
     unittest.main()
