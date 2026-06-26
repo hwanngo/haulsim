@@ -531,3 +531,48 @@ class TestNoDanglingRouteRefs(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestE4ScheduleRoutability(unittest.TestCase):
+    """E-4: the material schedule must not emit an entry for an observed (lz,dz)
+    pair that has no emitted route (would dangle)."""
+
+    def _trip(self, lz_name, dz_name):
+        return {"load_zone_id": 1, "dump_zone_id": 1,
+                "load_zone_name": lz_name, "dump_zone_name": dz_name}
+
+    def test_unroutable_observed_pair_omitted(self):
+        # Machine 1 observed hauling LZ1->DZ1 (routable) and LZ1->DZ2 (NOT routable).
+        trips_by_machine = {1: [self._trip("LZ1", "DZ1"), self._trip("LZ1", "DZ2")]}
+        machine_id_to_hauler_group = {1: 1}
+        load_zones = [{"id": 1, "name": "LZ1"}]
+        dump_zones = [{"id": 1, "name": "DZ1"}, {"id": 2, "name": "DZ2"}]
+        # Only LZ1->DZ1 has a route.
+        routes = [{"load_zone": 1, "dump_zone": 1, "name": "LZ1 to DZ1"}]
+        haulers = [{"group_id": 1, "number_of_haulers": 1}]
+
+        items = sg.create_material_schedule_from_trips(
+            trips_by_machine, routes=routes, haulers=haulers,
+            machine_id_to_hauler_group=machine_id_to_hauler_group,
+            load_zones=load_zones, dump_zones=dump_zones,
+        )
+        pairs = {(it["load_zone"], it["dump_zone"]) for it in items}
+        self.assertIn(("LZ1", "DZ1"), pairs, "routable pair should be present")
+        self.assertNotIn(("LZ1", "DZ2"), pairs,
+                         "unroutable observed pair must be omitted (E-4)")
+
+    def test_routes_none_is_backward_compatible(self):
+        # routes=None => no filtering (legacy behavior): both pairs emitted.
+        trips_by_machine = {1: [self._trip("LZ1", "DZ1")], 2: [self._trip("LZ1", "DZ2")]}
+        machine_id_to_hauler_group = {1: 1, 2: 2}
+        load_zones = [{"id": 1, "name": "LZ1"}]
+        dump_zones = [{"id": 1, "name": "DZ1"}, {"id": 2, "name": "DZ2"}]
+        haulers = [{"group_id": 1, "number_of_haulers": 1},
+                   {"group_id": 2, "number_of_haulers": 1}]
+        items = sg.create_material_schedule_from_trips(
+            trips_by_machine, routes=None, haulers=haulers,
+            machine_id_to_hauler_group=machine_id_to_hauler_group,
+            load_zones=load_zones, dump_zones=dump_zones,
+        )
+        pairs = {(it["load_zone"], it["dump_zone"]) for it in items}
+        self.assertEqual(pairs, {("LZ1", "DZ1"), ("LZ1", "DZ2")})

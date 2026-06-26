@@ -4,7 +4,7 @@ Database connectivity and telemetry fetching — extracted from simulation_gener
 import duckdb
 from typing import Dict, List, Optional, Tuple
 
-from backend.core.db_config import DB_CONFIG, DUCKDB_PATH
+from backend.core.db_config import DUCKDB_PATH
 from backend.scripts.simgen.constants import *  # noqa: F401, F403
 
 try:

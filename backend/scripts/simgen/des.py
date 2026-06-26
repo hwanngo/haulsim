@@ -174,7 +174,6 @@ def create_des_inputs(
         build_material_properties,
         deep_copy_dict,
         merge_dict,
-        extract_machine_model,
     )
 
     if density is None:

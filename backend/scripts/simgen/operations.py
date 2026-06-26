@@ -274,6 +274,20 @@ def create_material_schedule_from_trips(
                 group_zone_machines[key] = set()
             group_zone_machines[key].add(machine_id)
 
+    # E-4: only emit schedule entries for (lz,dz) pairs that have a real route.
+    # Routes were restricted to observed-trip pairs (sub-project B); an observed
+    # pair with no connected path is dropped from routes. Without this filter the
+    # schedule would reference a non-existent route (a dangling ref). When routes
+    # is None (legacy caller), behave as before (no filtering).
+    routable_pairs = None
+    if routes:
+        _lz_name = {z["id"]: z.get("name") for z in (load_zones or [])}
+        _dz_name = {z["id"]: z.get("name") for z in (dump_zones or [])}
+        routable_pairs = {
+            (_lz_name.get(r.get("load_zone")), _dz_name.get(r.get("dump_zone")))
+            for r in routes
+        }
+
     # Build material schedule items with capacity validation
     material_data = []
     group_assigned = {}  # group_id -> total num_of_hauler assigned so far
@@ -281,6 +295,12 @@ def create_material_schedule_from_trips(
     for group_id, lz_name, dz_name in sorted(group_zone_machines.keys()):
         unique_machines = group_zone_machines[(group_id, lz_name, dz_name)]
         num_haulers = len(unique_machines)
+
+        # E-4: skip observed pairs that have no emitted route (would dangle).
+        if routable_pairs is not None and (lz_name, dz_name) not in routable_pairs:
+            print(f"    Schedule: skipping unroutable observed pair "
+                  f"({lz_name} -> {dz_name}) — no route emitted")
+            continue
 
         # Validate: total assigned for this group must not exceed capacity
         current_assigned = group_assigned.get(group_id, 0)

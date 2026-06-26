@@ -331,5 +331,57 @@ class TestProcessSiteMaterial(unittest.TestCase):
             self.assertEqual(it["density"], 1600.0)
 
 
+class TestValidateMaterialNameNullGuard(unittest.TestCase):
+    """E-2: null/blank name entries in the materials list must never be selectable
+    or appear in the valid-names error message."""
+
+    def _materials_with_null(self):
+        """A materials dict that contains one valid entry and one with name=None."""
+        return {
+            "materials": [
+                {"name": None, "loose_density_tpm3": 1.0},
+                {"name": "", "loose_density_tpm3": 1.0},
+                {"name": "copper_ore", "loose_density_tpm3": 1.6},
+            ]
+        }
+
+    def test_real_name_still_validates_with_null_entries(self):
+        """validate_material_name on 'copper_ore' must succeed even when the list
+        contains a None-name entry."""
+        materials = self._materials_with_null()
+        result = sg.validate_material_name("copper_ore", materials)
+        self.assertEqual(result, "copper_ore")
+
+    def test_null_name_not_selectable(self):
+        """A None-name entry must not be matched and must not appear in valid names."""
+        materials = self._materials_with_null()
+        with self.assertRaises(ValueError) as ctx:
+            sg.validate_material_name("None", materials)
+        error_msg = str(ctx.exception)
+        self.assertNotIn('"None"', error_msg)
+        self.assertNotIn("None", error_msg.split("Valid materials:")[-1])
+
+    def test_blank_name_not_selectable(self):
+        """A blank-string name entry must not be matched or listed as valid."""
+        materials = self._materials_with_null()
+        with self.assertRaises(ValueError) as ctx:
+            sg.validate_material_name("", materials)
+        error_msg = str(ctx.exception)
+        # The valid names list after "Valid materials:" should not contain an empty token
+        after_colon = error_msg.split("Valid materials:")[-1]
+        valid_names = [n.strip() for n in after_colon.split(",") if n.strip()]
+        self.assertNotIn("", valid_names)
+
+    def test_valid_names_list_excludes_null_and_blank(self):
+        """The valid-names list in the error must only contain 'copper_ore'."""
+        materials = self._materials_with_null()
+        with self.assertRaises(ValueError) as ctx:
+            sg.validate_material_name("unknown_material", materials)
+        error_msg = str(ctx.exception)
+        after_colon = error_msg.split("Valid materials:")[-1]
+        valid_names = [n.strip() for n in after_colon.split(",") if n.strip()]
+        self.assertEqual(valid_names, ["copper_ore"])
+
+
 if __name__ == "__main__":
     unittest.main()

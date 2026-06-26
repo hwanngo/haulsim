@@ -283,7 +283,10 @@ def load_materials(materials_path: Optional[str] = None) -> Dict[str, Any]:
 def _material_entries(materials: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
     if not materials:
         return []
-    return materials.get("materials", []) or []
+    raw = materials.get("materials", []) or []
+    # Skip entries whose name is falsy (None, "", whitespace-only) so a null/blank
+    # name is never a selectable or echoed value (E-2 guard).
+    return [e for e in raw if e.get("name") and str(e["name"]).strip()]
 
 
 def _find_material(material_name: str, materials: Optional[Dict[str, Any]]) -> Optional[Dict]:

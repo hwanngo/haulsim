@@ -17,18 +17,12 @@ CLI arguments override config file values.
 """
 
 import argparse
-import copy
 import gzip
-import json
 import os
-import re
 import sys
 
-import msgspec
-import numpy as np
-from datetime import datetime, timezone, timedelta
 from typing import List, Dict, Optional, Tuple, Any, Set
-from collections import deque, defaultdict
+from collections import defaultdict
 import math
 
 # Add webapp directory to path for imports

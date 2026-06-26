@@ -20,6 +20,7 @@ import sys
 import json
 import asyncio
 import threading
+import time
 import zipfile
 import shutil
 import tempfile
@@ -45,6 +46,8 @@ webapp_root = os.path.dirname(backend_dir)
 sys.path.insert(0, webapp_root)
 
 from backend.core.db_config import DB_CONFIG, OUTPUT_PATH, EXECUTE_FILE_PATH, REFERENCE_DATA_PATH, TEMP_DIR
+import backend.job_store as job_store
+import backend.obs as obs
 from backend.core.gateway_parser_wrapper import parse_gateway_files
 from backend.core.gateway_data_converter import process_parser_output, convert_imported_records_to_telemetry, extract_zones_from_import
 from backend.scripts.simulation_generator import (
@@ -123,6 +126,33 @@ def _resolve_material(raw):
             return None, _json({"error": str(e)}, 400)
     return material, None
 
+
+def _validate_export_config(config: dict):
+    """Validate numeric export config params that are PRESENT in the request.
+
+    Only params supplied by the caller are checked — omitted params use defaults
+    (which are always valid) and are not rejected here.
+
+    Returns (ok: bool, error_response). On success ok=True, error_response=None.
+    Mirrors the shape of _resolve_material.
+    """
+    checks = [
+        # (key, condition_fn, description)
+        ("limit",             lambda v: isinstance(v, int) and v > 0,       "limit must be an integer > 0"),
+        ("sample_interval",   lambda v: isinstance(v, int) and v > 0,       "sample_interval must be an integer > 0"),
+        ("simplify_epsilon",  lambda v: isinstance(v, (int, float)) and v > 0,  "simplify_epsilon must be a number > 0"),
+        ("max_node_distance", lambda v: isinstance(v, (int, float)) and v > 0,  "max_node_distance must be a number > 0"),
+        ("merge_tolerance",   lambda v: isinstance(v, (int, float)) and v >= 0, "merge_tolerance must be a number >= 0"),
+        ("zone_grid_size",    lambda v: isinstance(v, (int, float)) and v > 0,  "zone_grid_size must be a number > 0"),
+        ("zone_min_stops",    lambda v: isinstance(v, int) and v >= 1,       "zone_min_stops must be an integer >= 1"),
+        ("sim_time",          lambda v: isinstance(v, (int, float)) and v > 0,  "sim_time must be a number > 0"),
+    ]
+    for key, cond, msg in checks:
+        if key in config:
+            if not cond(config[key]):
+                return False, _json({"error": f"Invalid config: {msg}"}, 400)
+    return True, None
+
 # Status stores. NOTE: in-memory + single-process only — a multi-worker ASGI
 # deployment would not share these. Mutated from daemon threads, so guard with a
 # lock and bound the number of retained entries (M3).
@@ -138,6 +168,17 @@ import_status = {}
 
 # SSE event queues for real-time updates (site_name -> list of queues)
 sse_subscribers: Dict[str, List[Queue]] = {}
+
+# Durable job state: back the in-memory dicts with a DuckDB file so status
+# survives restart. Wrapped in try/except so a bad/locked DB degrades gracefully.
+try:
+    _jobs_path = os.path.join(OUTPUT_DIR, "jobs.duckdb")
+    job_store.init_job_store(_jobs_path)
+    export_status.update(job_store.load_all("export"))
+    import_status.update(job_store.load_all("import"))
+except Exception as _jse:
+    import logging as _logging
+    _logging.getLogger(__name__).warning("[job_store] Startup init failed — in-memory only: %s", _jse)
 
 
 def _store_status(store: dict, key: str, data: dict):
@@ -168,7 +209,10 @@ def set_export_status(site_name: str, status: str, progress: int = 0, message: s
         "message": message,
         "files": files or {}
     }
+    prior_status = export_status.get(site_name, {}).get("status")
     _store_status(export_status, site_name, data)
+    if status != prior_status:
+        job_store.persist("export", site_name, data)
     # Notify SSE subscribers
     _notify_sse(site_name, "export", data)
 
@@ -192,7 +236,10 @@ def set_import_status(site_name: str, status: str, progress: int = 0, message: s
         "message": message,
         "files": files or {}
     }
+    prior_status = import_status.get(site_name, {}).get("status")
     _store_status(import_status, site_name, data)
+    if status != prior_status:
+        job_store.persist("import", site_name, data)
     # Notify SSE subscribers
     _notify_sse(site_name, "import", data)
 
@@ -232,6 +279,8 @@ def process_import_and_export(
     # Use output_base_name for file naming, fallback to site_name
     file_base_name = output_base_name if output_base_name else site_name
 
+    obs.metrics.incr("import_count")
+    obs.log_event("import_start", site=site_name, job="import", stage="start")
     try:
         set_import_status(file_base_name, "processing", 10, "Converting imported data to telemetry format...")
 
@@ -267,7 +316,8 @@ def process_import_and_export(
         # wrong machine identities. Treat DB-unavailable here as a loud error.
         connection = get_connection()
         if not connection:
-            print("[Import] Could not connect to database to fetch machine types", flush=True)
+            obs.log_event("import_error", site=site_name, job="import",
+                          stage="db_connect", error="DB unavailable: cannot resolve machine identities")
             set_import_status(
                 file_base_name, "error", 0,
                 "Database unavailable: cannot resolve machine identities for import"
@@ -319,7 +369,8 @@ def process_import_and_export(
 
         # Process site with imported telemetry data and precomputed zones
         set_import_status(file_base_name, "processing", 40, "Processing site data and generating simulation files...")
-        print(f"\n[Import] Starting process_site for {file_base_name}...", flush=True)
+        obs.log_event("import_process_site_start", site=site_name, job="import",
+                      stage="process_site", file_base_name=file_base_name)
         result = process_site(
             cursor=None,  # No database cursor needed for imported data
             site_name=site_name,
@@ -347,7 +398,6 @@ def process_import_and_export(
             material=config.get('material', DEFAULT_MATERIAL),
         )
 
-        print(f"\n[Import] process_site returned: {result is not None}", flush=True)
         if result:
             # Convert absolute paths to relative filenames
             files = {}
@@ -355,7 +405,9 @@ def process_import_and_export(
                 if os.path.exists(path):
                     files[key] = os.path.basename(path)
 
-            print(f"[Import] Setting status to completed with files: {files}", flush=True)
+            obs.metrics.observe("records_processed", len(records))
+            obs.log_event("import_complete", site=site_name, job="import",
+                          stage="done", files=list(files.keys()))
             set_import_status(
                 file_base_name,
                 "completed",
@@ -363,14 +415,15 @@ def process_import_and_export(
                 "Import and export completed successfully",
                 files
             )
-            print(f"[Import] Status set to completed successfully!", flush=True)
         else:
-            print(f"[Import] process_site returned None or empty result", flush=True)
+            obs.log_event("import_error", site=site_name, job="import",
+                          stage="process_site", error="process_site returned None")
             set_import_status(file_base_name, "error", 0, "Failed to generate files")
 
     except Exception as e:
         import traceback
-        print(f"[Import] Exception occurred: {str(e)}", flush=True)
+        obs.log_event("import_error", site=site_name, job="import",
+                      stage="exception", error=str(e))
         traceback.print_exc()
         set_import_status(file_base_name, "error", 0, f"Error: {str(e)}")
 
@@ -393,12 +446,18 @@ def process_export(
     material: str = DEFAULT_MATERIAL,
 ):
     """Process export in background thread."""
+    obs.metrics.incr("export_count")
+    obs.log_event("export_start", site=site_name, job="export", stage="start")
+    _t0 = time.time()
     try:
         set_export_status(site_name, "processing", 0, "Connecting to database...")
 
         connection = get_connection()
         if not connection:
             set_export_status(site_name, "error", 0, "Failed to connect to database")
+            obs.metrics.incr("export_failures")
+            obs.log_event("export_error", site=site_name, job="export", stage="db_connect",
+                          error="Failed to connect to database")
             return
 
         try:
@@ -410,6 +469,9 @@ def process_export(
 
                 if not machines:
                     set_export_status(site_name, "error", 0, f"No machines found for site: {site_name}")
+                    obs.metrics.incr("export_failures")
+                    obs.log_event("export_error", site=site_name, job="export", stage="fetch_machines",
+                                  error="No machines found")
                     return
 
                 # Load machine templates and machines list
@@ -441,6 +503,9 @@ def process_export(
                     material=material,
                 )
 
+                _duration_ms = (time.time() - _t0) * 1000
+                obs.metrics.observe("export_duration_last", _duration_ms)
+
                 if result:
                     # Convert absolute paths to relative filenames
                     files = {}
@@ -455,13 +520,24 @@ def process_export(
                         "Export completed successfully",
                         files
                     )
+                    obs.log_event("export_complete", site=site_name, job="export",
+                                  stage="done", duration_ms=_duration_ms)
                 else:
                     set_export_status(site_name, "error", 0, "Failed to generate files")
+                    obs.metrics.incr("export_failures")
+                    obs.log_event("export_error", site=site_name, job="export",
+                                  stage="process_site", error="No result returned",
+                                  duration_ms=_duration_ms)
 
         finally:
             connection.close()
 
     except Exception as e:
+        _duration_ms = (time.time() - _t0) * 1000
+        obs.metrics.incr("export_failures")
+        obs.metrics.observe("export_duration_last", _duration_ms)
+        obs.log_event("export_error", site=site_name, job="export", stage="exception",
+                      error=str(e), duration_ms=_duration_ms)
         set_export_status(site_name, "error", 0, f"Error: {str(e)}")
 
 
@@ -587,6 +663,11 @@ async def export_files(data: Dict[str, Any]) -> Response:
         material, material_err = _resolve_material((config or {}).get("material"))
         if material_err:
             return material_err
+
+        # Validate numeric config params before starting the background job (C-f2).
+        config_ok, config_err = _validate_export_config(config or {})
+        if not config_ok:
+            return config_err
 
         # Start export in background thread
         thread = threading.Thread(
@@ -1038,6 +1119,12 @@ async def health_check() -> Response:
     return _json({"status": "ok"}, 200)
 
 
+@get("/api/metrics")
+async def get_metrics() -> Response:
+    """Return a read-only snapshot of in-memory process metrics (JSON)."""
+    return _json(obs.metrics.snapshot(), 200)
+
+
 app = Litestar(
     route_handlers=[
         get_materials,
@@ -1051,6 +1138,7 @@ app = Litestar(
         import_events_sse,
         download_imported_file,
         health_check,
+        get_metrics,
     ],
     cors_config=CORSConfig(allow_origins=_cors_origins),
 )
