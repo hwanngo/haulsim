@@ -1,4 +1,4 @@
-// Shapes exchanged with the backend (/api/import + SSE), defined as Zod schemas
+// Shapes exchanged with the backend (/api/imports + SSE), defined as Zod schemas
 // so the TypeScript types and the runtime validators stay in lockstep. The UI
 // validates every parsed payload at the network boundary (safeParse) instead of
 // trusting `JSON.parse(...) as T`, so a malformed/changed backend response is
@@ -14,7 +14,7 @@ export const exportFilesSchema = z.object({
 })
 export type ExportFiles = z.infer<typeof exportFilesSchema>
 
-// Response from POST /api/import. The backend always sends `success`; the other
+// Response from POST /api/imports. The backend always sends `success`; the other
 // fields are present on success (202) or replaced by `error` on failure.
 export const importResponseSchema = z.object({
   success: z.boolean(),
