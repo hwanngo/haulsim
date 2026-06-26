@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from backend.scripts.simgen.constants import *  # noqa: F401, F403
 from backend.scripts.simgen.roads import find_connected_components
 from backend.scripts.simgen.routes import create_routes, update_zone_settings_for_routes
-from backend.scripts.simgen.operations import create_operations_structure
+from backend.scripts.simgen.operations import create_operations_structure, build_machine_id_to_hauler_group, analyze_hauler_trips_from_telemetry
 
 __all__ = [
     "find_center_nodes_for_haulers",
@@ -335,9 +335,29 @@ def create_model(
             machine_list_loaders.append(default_loader)
             default_loader_machine_list_id = default_loader.get("id", 1)
 
+    # Compute observed load/dump pairs from telemetry (None = geometric/all-pairs mode)
+    if telemetry_data:
+        trips = analyze_hauler_trips_from_telemetry(telemetry_data, load_zones, dump_zones, coordinates_in_meters)
+        observed_pairs = {(t["load_zone_id"], t["dump_zone_id"]) for ts in trips.values() for t in ts}
+        if not observed_pairs:
+            print("    Warning: telemetry present but no hauler trips detected — emitting zero observed-trip routes")
+    else:
+        observed_pairs = None
+
     # Create routes and update zone settings to ensure connectivity
-    routes = create_routes(load_zones, dump_zones, roads, nodes)
+    routes = create_routes(load_zones, dump_zones, roads, nodes, observed_pairs=observed_pairs)
     update_zone_settings_for_routes(routes, load_zones, dump_zones, roads)
+
+    # Discrepancy summary
+    if observed_pairs is not None:
+        observed_lz_ids = {p[0] for p in observed_pairs}
+        observed_dz_ids = {p[1] for p in observed_pairs}
+        zero_trip_lz = sum(1 for lz in load_zones if lz["id"] not in observed_lz_ids)
+        zero_trip_dz = sum(1 for dz in dump_zones if dz["id"] not in observed_dz_ids)
+        zero_trip_zone_count = zero_trip_lz + zero_trip_dz
+    else:
+        zero_trip_zone_count = 0
+    print(f"    Routes: {len(load_zones)} load x {len(dump_zones)} dump zones, {len(observed_pairs) if observed_pairs is not None else 'N/A'} observed pairs, {len(routes)} routes emitted, {zero_trip_zone_count} zero-trip zones")
 
     model = {
         "version": version,
@@ -642,8 +662,14 @@ def create_model(
         model["service_stations"] = service_stations
         model["chargers"] = chargers
 
-        hauler_id = 1
-        machine_id_to_hauler_group = {}
+        # Build the machine_id -> group_id mapping via the shared helper (single source of truth).
+        # This reproduces the exact same filter + ordering as the loop below.
+        machine_id_to_hauler_group = build_machine_id_to_hauler_group(
+            machines,
+            machines_with_events=machines_with_events,
+            model_name_to_machine_list_id=model_name_to_machine_list_id,
+        )
+
         for machine_id, machine_info in machines.items():
             # Skip machines without events if filter is provided
             if machines_with_events is not None and machine_id not in machines_with_events:
@@ -656,6 +682,9 @@ def create_model(
             machine_list_id = model_name_to_machine_list_id.get(model_name)
             if machine_list_id is None:
                 continue
+
+            # Group id comes from the shared helper mapping (same value as before)
+            hauler_id = machine_id_to_hauler_group[machine_id]
 
             # Get service zone assignment for this hauler
             service_info = hauler_to_service.get(machine_id)
@@ -734,9 +763,7 @@ def create_model(
             else:
                 hauler["fuel_tank"] = spec_data.get("fuel_tank", 3785) if spec_data else 3785
 
-            machine_id_to_hauler_group[machine_id] = hauler_id  # group_id == hauler_id
             model_haulers.append(hauler)
-            hauler_id += 1
 
     model["haulers"] = model_haulers
 
