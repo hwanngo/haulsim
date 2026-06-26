@@ -107,6 +107,22 @@ MACHINES_LIST_PATH = os.path.join(
 MATERIALS_PATH = os.path.join(REFERENCE_DATA_PATH, "materials.json")
 MATERIALS = load_materials(MATERIALS_PATH)
 
+
+def _resolve_material(raw):
+    """Resolve and validate a requested material before a job starts.
+
+    Returns (material_name, error_response). A falsy/omitted value defaults to
+    DEFAULT_MATERIAL (not an error). When the materials catalog is loaded, an
+    unknown material yields (None, 400 response); otherwise (name, None).
+    """
+    material = raw or DEFAULT_MATERIAL
+    if MATERIALS:
+        try:
+            material = validate_material_name(material, MATERIALS)
+        except ValueError as e:
+            return None, _json({"error": str(e)}, 400)
+    return material, None
+
 # Status stores. NOTE: in-memory + single-process only — a multi-worker ASGI
 # deployment would not share these. Mutated from daemon threads, so guard with a
 # lock and bound the number of retained entries (M3).
@@ -558,13 +574,9 @@ async def export_files(data: Dict[str, Any]) -> Response:
             return _json({"error": "At least one export type must be selected"}, 400)
 
         # Validate material name before starting the background job (Task 4).
-        # Omitted or falsy material defaults to DEFAULT_MATERIAL (not an error).
-        material = (config or {}).get("material") or DEFAULT_MATERIAL
-        if MATERIALS:
-            try:
-                material = validate_material_name(material, MATERIALS)
-            except ValueError as e:
-                return _json({"error": str(e)}, 400)
+        material, material_err = _resolve_material((config or {}).get("material"))
+        if material_err:
+            return material_err
 
         # Start export in background thread
         thread = threading.Thread(
@@ -823,13 +835,9 @@ async def import_files(request: Request) -> Response:
                 return _json({"error": "At least one export type must be selected"}, 400)
 
             # Validate material name before any file work (Task 4).
-            # Omitted or falsy material defaults to DEFAULT_MATERIAL (not an error).
-            import_material = form.get("material") or DEFAULT_MATERIAL
-            if MATERIALS:
-                try:
-                    import_material = validate_material_name(import_material, MATERIALS)
-                except ValueError as e:
-                    return _json({"error": str(e)}, 400)
+            import_material, material_err = _resolve_material(form.get("material"))
+            if material_err:
+                return material_err
             config["material"] = import_material
 
         # Validate parser executable
