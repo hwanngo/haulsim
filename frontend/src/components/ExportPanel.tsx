@@ -448,6 +448,10 @@ export default function ExportPanel() {
         type="number"
         value={config[key] as number}
         onChange={(e) => {
+          if (e.target.value.trim() === '') {
+            setConfig((prev) => ({ ...prev, [key]: DEFAULT_CONFIG[key] }))
+            return
+          }
           const val = isInt ? parseInt(e.target.value, 10) : parseFloat(e.target.value)
           if (!isNaN(val)) setConfig((prev) => ({ ...prev, [key]: val }))
         }}
