@@ -195,6 +195,49 @@ def _collect_schedule_items(des):
 
 
 import inspect
+import json
+
+
+class TestGoldenStability(unittest.TestCase):
+    ALLOWLIST_KEYS = {"material", "density", "material_properties"}
+
+    def test_only_material_fields_carry_material_data(self):
+        model = {
+            "nodes": [], "roads": [],
+            "load_zones": [{"id": 1, "name": "LZ1"}],
+            "dump_zones": [{"id": 1, "name": "DZ1"}],
+        }
+        des = sg.create_des_inputs(
+            model, machines={}, site_name="S",
+            material="copper_ore", density=1600.0,
+        )
+        # catalog coherent: exactly one entry with the correct compound key
+        self.assertEqual(
+            list(des["material_properties"].keys()),
+            ["copper_ore_1600"],
+            "material_properties must contain exactly one entry: copper_ore_1600",
+        )
+        # no legacy literal values survive anywhere in the emitted dict
+        blob = json.dumps(des)
+        self.assertNotIn(
+            "Ore_1700", blob,
+            "Legacy literal 'Ore_1700' must not appear in emitted des_inputs",
+        )
+        self.assertNotIn(
+            "Waste_1800", blob,
+            "Legacy literal 'Waste_1800' must not appear in emitted des_inputs",
+        )
+        self.assertNotIn(
+            "1960.19", blob,
+            "Legacy fallback literal '1960.19' must not appear in emitted des_inputs "
+            "(copper_ore path density=1600.0 should never emit the fallback constant)",
+        )
+        # every zone material ref resolves to a key in material_properties
+        for ref in _collect_zone_material_refs(des):
+            self.assertIn(
+                ref, des["material_properties"],
+                f"Zone material ref {ref!r} does not resolve to any material_properties key",
+            )
 
 
 class TestProcessSiteMaterial(unittest.TestCase):
