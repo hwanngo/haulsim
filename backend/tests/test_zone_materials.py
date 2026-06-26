@@ -86,5 +86,32 @@ class TestResolveZoneMaterialAssignment(unittest.TestCase):
         self.assertEqual(set(r.catalog), {"iron_ore_2100"})
 
 
+class TestDesPerZoneRefs(unittest.TestCase):
+    def test_create_des_inputs_uses_resolved_catalog_and_per_zone_refs(self):
+        from scripts.simgen.des import create_des_inputs
+        from scripts.simgen.loaders import resolve_zone_material_assignment
+
+        model = {
+            "nodes": [], "roads": [],
+            "load_zones": [{"id": 1, "name": "Load zone 1"}, {"id": 2, "name": "Load zone 2"}],
+            "dump_zones": [{"id": 1, "name": "Dump zone 1"}],
+            "routes": [],
+        }
+        res = resolve_zone_material_assignment(
+            model["load_zones"], {2: "iron_ore"}, "copper_ore", MATERIALS
+        )
+        des = create_des_inputs(
+            model, {}, "TestSite", sim_time=480,
+            material="copper_ore", density=1600.0,
+            material_catalog=res.catalog,
+            zone_id_to_key=res.zone_id_to_key,
+            zone_material_map=res.zone_name_to_md,
+        )
+        self.assertEqual(set(des["material_properties"]), {"copper_ore_1600", "iron_ore_2100"})
+        lz = {z["id"]: z for z in des["load_zones"]}
+        self.assertEqual(lz[1]["material"], ["copper_ore_1600"])
+        self.assertEqual(lz[2]["material"], ["iron_ore_2100"])
+
+
 if __name__ == "__main__":
     unittest.main()
