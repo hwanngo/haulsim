@@ -640,16 +640,24 @@ All configuration is managed through `.env` file in `backend/` directory:
 
 ## 11. Future Enhancements
 
-Potential areas for future development:
+Long-horizon, platform-level directions (distinct from the near-term, code-specific
+items in the [Deferred backlog](#deferred-backlog-forward-looking) below, which is
+where active follow-ups live):
 
 1. **Real-time Processing**: WebSocket support for real-time status updates
+   (status is currently delivered via Server-Sent Events + a durable job store).
 2. **Batch Processing**: Support for processing multiple sites simultaneously
 3. **Advanced Analytics**: Additional productivity metrics and visualizations
+   (basic operational counters now exposed via `GET /api/metrics`).
 4. **Export Formats**: Support for additional simulation formats
-5. **Data Validation**: Enhanced validation rules and error reporting
+5. **Data Validation**: _Partially delivered (E):_ backend input validation now
+   rejects out-of-range numeric params and unknown materials with fail-fast HTTP 400.
+   Remaining: richer cross-field rules and field-level error reporting.
 6. **Performance Optimization**: Parallel processing for large datasets
-7. **User Authentication**: Role-based access control
-8. **Audit Logging**: Track all import/export operations
+7. **User Authentication**: Role-based access control _(explicitly out of the current
+   hardening scope by request)_
+8. **Audit Logging**: Track all import/export operations _(partial substrate exists:
+   structured JSON logs + the durable `job_status` store; a true audit trail is future)_
 
 ### Hardening status (current codebase)
 
@@ -697,7 +705,10 @@ Known open items, with why each is deferred:
 3. **Per-load-zone material** — multiple materials per site (single site-wide today).
 4. **Real-capture correctness validation** — beyond the structural smoke test,
    validate the output numbers against known-good HaulSim results (needs ground truth).
-5. **Frontend polish & platform** — numeric-input UX, a shared `ExportToggle`
-   component, a frontend unit-test stack (Vitest + RTL); plus authentication/RBAC,
-   audit logging, batch/parallel processing, and WebSocket status updates (the §11
-   aspirational items).
+5. **Frontend polish** — numeric-input empty-state UX, a shared `ExportToggle`
+   component (currently duplicated between Import and Export panels), and a frontend
+   unit-test stack (Vitest + React Testing Library; the project has none today).
+
+Longer-horizon, platform-level directions (auth/RBAC, audit logging, batch/parallel
+processing, WebSocket status, additional export formats, richer analytics) live in
+[§11 Future Enhancements](#11-future-enhancements) above.
