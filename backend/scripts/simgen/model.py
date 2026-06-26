@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from backend.scripts.simgen.constants import *  # noqa: F401, F403
 from backend.scripts.simgen.roads import find_connected_components
 from backend.scripts.simgen.routes import create_routes, update_zone_settings_for_routes
-from backend.scripts.simgen.operations import create_operations_structure
+from backend.scripts.simgen.operations import create_operations_structure, build_machine_id_to_hauler_group
 
 __all__ = [
     "find_center_nodes_for_haulers",
@@ -642,8 +642,14 @@ def create_model(
         model["service_stations"] = service_stations
         model["chargers"] = chargers
 
-        hauler_id = 1
-        machine_id_to_hauler_group = {}
+        # Build the machine_id -> group_id mapping via the shared helper (single source of truth).
+        # This reproduces the exact same filter + ordering as the loop below.
+        machine_id_to_hauler_group = build_machine_id_to_hauler_group(
+            machines,
+            machines_with_events=machines_with_events,
+            model_name_to_machine_list_id=model_name_to_machine_list_id,
+        )
+
         for machine_id, machine_info in machines.items():
             # Skip machines without events if filter is provided
             if machines_with_events is not None and machine_id not in machines_with_events:
@@ -656,6 +662,9 @@ def create_model(
             machine_list_id = model_name_to_machine_list_id.get(model_name)
             if machine_list_id is None:
                 continue
+
+            # Group id comes from the shared helper mapping (same value as before)
+            hauler_id = machine_id_to_hauler_group[machine_id]
 
             # Get service zone assignment for this hauler
             service_info = hauler_to_service.get(machine_id)
@@ -734,9 +743,7 @@ def create_model(
             else:
                 hauler["fuel_tank"] = spec_data.get("fuel_tank", 3785) if spec_data else 3785
 
-            machine_id_to_hauler_group[machine_id] = hauler_id  # group_id == hauler_id
             model_haulers.append(hauler)
-            hauler_id += 1
 
     model["haulers"] = model_haulers
 

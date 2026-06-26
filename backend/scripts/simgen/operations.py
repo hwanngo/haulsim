@@ -14,12 +14,57 @@ from backend.scripts.simgen.constants import *  # noqa: F401, F403
 
 __all__ = [
     "OPENPYXL_AVAILABLE",
+    "build_machine_id_to_hauler_group",
     "analyze_hauler_trips_from_telemetry",
     "create_material_schedule_from_trips",
     "create_material_schedule_data",
     "create_operations_structure",
     "export_route_excel",
 ]
+
+
+def build_machine_id_to_hauler_group(
+    machines: Dict[int, Dict],
+    machines_with_events: Optional[Dict] = None,
+    model_name_to_machine_list_id: Optional[Dict] = None,
+) -> Dict[int, int]:
+    """
+    Build a mapping from machine_id to 1-based hauler group id.
+
+    Reproduces the exact rule used in create_model's hauler-build loop:
+    - Iterate machines.items() in insertion order (NOT sorted).
+    - Skip if machines_with_events is not None and machine_id not in it.
+    - Skip if model_name_to_machine_list_id is not None and the machine's
+      model_name (via extract_machine_model(type_name)) is not a key in it.
+    - Otherwise assign an incrementing 1-based group id.
+
+    Args:
+        machines: Dict mapping machine_id -> machine_info dict (with "type_name").
+        machines_with_events: Optional set/collection of machine_ids that have events.
+            Pass None to skip the events filter.
+        model_name_to_machine_list_id: Optional dict mapping model_name -> machine_list id.
+            Pass None to skip the model-name filter.
+
+    Returns:
+        Dict mapping machine_id -> hauler group id (1-based, insertion-order).
+    """
+    from backend.scripts.simgen.loaders import extract_machine_model
+
+    machine_id_to_hauler_group: Dict[int, int] = {}
+    hauler_id = 1
+    for machine_id, machine_info in machines.items():
+        # Filter 1: machines with events
+        if machines_with_events is not None and machine_id not in machines_with_events:
+            continue
+        # Filter 2: model name must be in the machine list
+        if model_name_to_machine_list_id is not None:
+            type_name = machine_info.get("type_name", "Unknown")
+            model_name = extract_machine_model(type_name)
+            if model_name_to_machine_list_id.get(model_name) is None:
+                continue
+        machine_id_to_hauler_group[machine_id] = hauler_id
+        hauler_id += 1
+    return machine_id_to_hauler_group
 
 
 def analyze_hauler_trips_from_telemetry(
