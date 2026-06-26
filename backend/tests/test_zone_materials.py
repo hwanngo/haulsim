@@ -1,0 +1,90 @@
+import os
+import sys
+import unittest
+
+BACKEND_DIR = os.path.normpath(os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, BACKEND_DIR)
+sys.path.insert(0, os.path.normpath(os.path.join(BACKEND_DIR, "..")))
+
+from scripts.simgen.loaders import (  # noqa: E402
+    build_material_catalog,
+    build_material_properties,
+    resolve_zone_material_assignment,
+    material_catalog_key,
+)
+
+# A minimal in-memory materials.json stand-in (loose_density_tpm3 in t/m³).
+MATERIALS = {
+    "materials": [
+        {"name": "copper_ore", "display_name": "Copper ore", "loose_density_tpm3": 1.6},
+        {"name": "iron_ore", "display_name": "Iron ore", "loose_density_tpm3": 2.1},
+        {"name": "coal", "display_name": "Coal", "loose_density_tpm3": 0.9},
+    ]
+}
+
+
+class TestBuildMaterialCatalog(unittest.TestCase):
+    def test_single_material_is_id_1_byte_identical_to_legacy(self):
+        # The backward-compat linchpin: one material -> exactly the legacy shape.
+        cat = build_material_catalog([("copper_ore", 1600.0)])
+        self.assertEqual(cat, {"copper_ore_1600": {"id": 1, "material": "copper_ore", "density": 1600.0}})
+        self.assertEqual(cat, build_material_properties("copper_ore", 1600.0))
+
+    def test_two_materials_ids_sorted_by_name(self):
+        # coal < copper_ore alphabetically -> coal gets id 1.
+        cat = build_material_catalog([("copper_ore", 1600.0), ("coal", 900.0)])
+        self.assertEqual(cat["coal_900"]["id"], 1)
+        self.assertEqual(cat["copper_ore_1600"]["id"], 2)
+
+    def test_duplicate_material_collapses_to_one_entry(self):
+        cat = build_material_catalog([("copper_ore", 1600.0), ("copper_ore", 1600.0)])
+        self.assertEqual(len(cat), 1)
+        self.assertEqual(cat["copper_ore_1600"]["id"], 1)
+
+
+class TestResolveZoneMaterialAssignment(unittest.TestCase):
+    def _zones(self):
+        return [{"id": 1, "name": "Load zone 1"}, {"id": 2, "name": "Load zone 2"}]
+
+    def test_no_map_all_zones_use_site_default(self):
+        r = resolve_zone_material_assignment(self._zones(), None, "copper_ore", MATERIALS)
+        self.assertEqual(r.catalog, {"copper_ore_1600": {"id": 1, "material": "copper_ore", "density": 1600.0}})
+        self.assertEqual(r.zone_id_to_key, {1: "copper_ore_1600", 2: "copper_ore_1600"})
+        self.assertEqual(r.zone_name_to_md, {"Load zone 1": ("copper_ore", 1600.0),
+                                             "Load zone 2": ("copper_ore", 1600.0)})
+        self.assertEqual(r.warnings, [])
+
+    def test_per_zone_assignment_builds_multi_catalog(self):
+        r = resolve_zone_material_assignment(self._zones(), {2: "iron_ore"}, "copper_ore", MATERIALS)
+        self.assertEqual(r.zone_id_to_key, {1: "copper_ore_1600", 2: "iron_ore_2100"})
+        self.assertEqual(r.zone_name_to_md["Load zone 2"], ("iron_ore", 2100.0))
+        # catalog = exactly the distinct assigned materials, ids sorted by name
+        self.assertEqual(set(r.catalog), {"copper_ore_1600", "iron_ore_2100"})
+        self.assertEqual(r.catalog["copper_ore_1600"]["id"], 1)
+        self.assertEqual(r.catalog["iron_ore_2100"]["id"], 2)
+
+    def test_all_default_map_collapses_to_single_entry(self):
+        # Map present but every value == site default -> identical to no-map path.
+        r_map = resolve_zone_material_assignment(self._zones(), {1: "copper_ore", 2: "copper_ore"},
+                                                 "copper_ore", MATERIALS)
+        r_none = resolve_zone_material_assignment(self._zones(), None, "copper_ore", MATERIALS)
+        self.assertEqual(r_map.catalog, r_none.catalog)
+        self.assertEqual(r_map.zone_id_to_key, r_none.zone_id_to_key)
+        self.assertEqual(len(r_map.catalog), 1)
+
+    def test_unmatched_key_warns_and_falls_back_to_default(self):
+        # Zone id 99 not detected -> warning, no effect on output, job proceeds.
+        r = resolve_zone_material_assignment(self._zones(), {99: "iron_ore"}, "copper_ore", MATERIALS)
+        self.assertEqual(set(r.catalog), {"copper_ore_1600"})
+        self.assertEqual(r.zone_id_to_key, {1: "copper_ore_1600", 2: "copper_ore_1600"})
+        self.assertTrue(any("99" in w for w in r.warnings))
+
+    def test_catalog_is_exactly_distinct_assigned(self):
+        # iron_ore assigned to both zones -> only iron_ore in catalog, no orphan default.
+        r = resolve_zone_material_assignment(self._zones(), {1: "iron_ore", 2: "iron_ore"},
+                                             "copper_ore", MATERIALS)
+        self.assertEqual(set(r.catalog), {"iron_ore_2100"})
+
+
+if __name__ == "__main__":
+    unittest.main()
