@@ -45,6 +45,7 @@ webapp_root = os.path.dirname(backend_dir)
 sys.path.insert(0, webapp_root)
 
 from backend.core.db_config import DB_CONFIG, OUTPUT_PATH, EXECUTE_FILE_PATH, REFERENCE_DATA_PATH, TEMP_DIR
+import backend.job_store as job_store
 from backend.core.gateway_parser_wrapper import parse_gateway_files
 from backend.core.gateway_data_converter import process_parser_output, convert_imported_records_to_telemetry, extract_zones_from_import
 from backend.scripts.simulation_generator import (
@@ -139,6 +140,17 @@ import_status = {}
 # SSE event queues for real-time updates (site_name -> list of queues)
 sse_subscribers: Dict[str, List[Queue]] = {}
 
+# Durable job state: back the in-memory dicts with a DuckDB file so status
+# survives restart. Wrapped in try/except so a bad/locked DB degrades gracefully.
+try:
+    _jobs_path = os.path.join(OUTPUT_DIR, "jobs.duckdb")
+    job_store.init_job_store(_jobs_path)
+    export_status.update(job_store.load_all("export"))
+    import_status.update(job_store.load_all("import"))
+except Exception as _jse:
+    import logging as _logging
+    _logging.getLogger(__name__).warning("[job_store] Startup init failed — in-memory only: %s", _jse)
+
 
 def _store_status(store: dict, key: str, data: dict):
     """Thread-safe write with simple FIFO eviction to bound memory (M3)."""
@@ -168,7 +180,10 @@ def set_export_status(site_name: str, status: str, progress: int = 0, message: s
         "message": message,
         "files": files or {}
     }
+    prior_status = export_status.get(site_name, {}).get("status")
     _store_status(export_status, site_name, data)
+    if status != prior_status:
+        job_store.persist("export", site_name, data)
     # Notify SSE subscribers
     _notify_sse(site_name, "export", data)
 
@@ -192,7 +207,10 @@ def set_import_status(site_name: str, status: str, progress: int = 0, message: s
         "message": message,
         "files": files or {}
     }
+    prior_status = import_status.get(site_name, {}).get("status")
     _store_status(import_status, site_name, data)
+    if status != prior_status:
+        job_store.persist("import", site_name, data)
     # Notify SSE subscribers
     _notify_sse(site_name, "import", data)
 
