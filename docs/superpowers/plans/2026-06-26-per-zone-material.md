@@ -723,6 +723,8 @@ and pass `zone_materials=zone_materials` into the `process_export(...)` thread a
 
 Attach `load_zones_summary` to the export-complete event payload and to the `ExportFiles` result object. (Locate the exact assembly point in `process_export`; the produced `des_inputs` dict is available there. If only file paths are returned, read the written `des_inputs` JSON and extract `load_zones`.)
 
+**BINDING (proxy audit condition 1):** `load_zones_summary` lives ONLY in the API/SSE response layer (the completion event + `ExportFiles`). It must NEVER be written into the serialized `model.json` / `des_inputs.json` / `ledger.json` artifacts. Build it from a READ of the in-memory `des_inputs` (or the already-written file) — do NOT add a `load_zones`/`load_zones_summary` key to the `des_inputs` dict that gets serialized. The existing golden (`baseline.json`, no-map path) must stay byte-identical; the audit verifies this specifically. Do not re-run detection — read what `process_site` already produced.
+
 - [ ] **Step 4: Run new tests + full suite + golden**
 
 ```bash
