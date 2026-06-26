@@ -194,5 +194,29 @@ def _collect_schedule_items(des):
     return found
 
 
+import inspect
+
+
+class TestProcessSiteMaterial(unittest.TestCase):
+    def test_process_site_accepts_material_param(self):
+        sig = inspect.signature(sg.process_site)
+        self.assertIn("material", sig.parameters)
+        self.assertEqual(sig.parameters["material"].default, sg.DEFAULT_MATERIAL)
+
+    def test_create_operations_structure_threads_density(self):
+        # default material/density should appear in schedule items via the wrapper
+        items = sg.create_material_schedule_data(
+            routes=[{"id": 1, "load_zone": 1, "dump_zone": 1, "name": "R1"}],
+            load_zones=[{"id": 1, "name": "LZ1"}],
+            dump_zones=[{"id": 1, "name": "DZ1"}],
+            haulers=[{"group_id": 1, "number_of_haulers": 1}],
+            default_material="copper_ore",
+            default_density=1600.0,
+        )
+        for it in items:
+            self.assertEqual(it["material"], "copper_ore")
+            self.assertEqual(it["density"], 1600.0)
+
+
 if __name__ == "__main__":
     unittest.main()

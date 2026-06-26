@@ -2738,6 +2738,8 @@ def create_operations_structure(
     machine_id_to_hauler_group: Dict[int, int] = None,
     schedule_name: str = "Material Schedule 1",
     scheduling_method: str = "grouped_assignment",
+    material: str = DEFAULT_MATERIAL,
+    density: float = DEFAULT_MATERIAL_DENSITY,
 ) -> Dict:
     """
     Create the complete operations structure with material schedules.
@@ -2761,6 +2763,8 @@ def create_operations_structure(
         telemetry_data=telemetry_data,
         coordinates_in_meters=coordinates_in_meters,
         machine_id_to_hauler_group=machine_id_to_hauler_group,
+        default_material=material,
+        default_density=density,
     )
 
     return {
@@ -3266,6 +3270,8 @@ def create_model(
     machines_with_events: Optional[Set[int]] = None,
     telemetry_data: Optional[List[Tuple]] = None,
     coordinates_in_meters: bool = False,
+    material: str = DEFAULT_MATERIAL,
+    density: float = DEFAULT_MATERIAL_DENSITY,
 ) -> Dict:
     """
     Create complete model structure with full settings.
@@ -3558,7 +3564,9 @@ def create_model(
             telemetry_data=telemetry_data,
             coordinates_in_meters=coordinates_in_meters,
             schedule_name="Material Schedule 1",
-            scheduling_method="grouped_assignment"
+            scheduling_method="grouped_assignment",
+            material=material,
+            density=density,
         ),
         "cameraPosition": {"x": 0, "y": 1000, "z": 0},
         "controlTarget": {"x": 0, "y": 0, "z": 0},
@@ -3734,7 +3742,9 @@ def create_model(
             coordinates_in_meters=coordinates_in_meters,
             machine_id_to_hauler_group=machine_id_to_hauler_group,
             schedule_name="Material Schedule 1",
-            scheduling_method="grouped_assignment"
+            scheduling_method="grouped_assignment",
+            material=material,
+            density=density,
         )
 
     # Build loaders list from load_zones (one loader per load_zone)
@@ -4842,6 +4852,7 @@ def process_site(
     export_model: bool = True,
     export_simulation: bool = True,
     export_routes_excel: bool = False,
+    material: str = DEFAULT_MATERIAL,
 ) -> Dict[str, str]:
     """
     Process site data and generate all output files.
@@ -4955,6 +4966,10 @@ def process_site(
             coordinates_in_meters = False
     print(f"    coordinates_in_meters = {coordinates_in_meters}")
 
+    # Resolve material density once for both model and DES builders
+    materials = load_materials()
+    material = validate_material_name(material, materials) if materials else material
+    material_density = resolve_material_density(material, materials)
 
     nodes, roads = create_roads_from_trajectories(
         telemetry_data,
@@ -5045,6 +5060,8 @@ def process_site(
         machines_list=machines_list,
         telemetry_data=telemetry_data,
         coordinates_in_meters=coordinates_in_meters,
+        material=material,
+        density=material_density,
     )
 
     # Generate events and DES inputs (only if export_simulation is True)
@@ -5112,6 +5129,8 @@ def process_site(
             model, machines, site_name, sim_time, machines_with_events, machine_templates,
             telemetry_data=telemetry_data,
             coordinates_in_meters=coordinates_in_meters,
+            material=material,
+            density=material_density,
         )
     else:
         print("  [4/5] Skipping simulation events (export_simulation=False)")
