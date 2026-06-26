@@ -1,7 +1,7 @@
 # Sub-project G — Per-load-zone material
 
 **Date:** 2026-06-26
-**Status:** Draft — proxy rulings captured; pending F merge + proxy design review
+**Status:** APPROVED by proxy design-review gate (full (a) + 3 additions folded in); ready for writing-plans
 **Part of:** AMT Cycle Workbench follow-ons (after A–E). Branch: `feat/per-zone-material` (off `main` post-F)
 
 ## Problem / Goal
@@ -16,7 +16,7 @@ multi-entry catalog with coherent per-zone references. This also closes **B-acc-
 
 ## Proxy design rulings (binding)
 
-### 1. Assignment mechanism — (a) config + UI, with the zone-discovery resolution
+### 1. Assignment mechanism — (a) config + UI, with the zone-discovery resolution — APPROVED (full (a))
 
 - Backend: export config gains an optional `zone_materials` map keyed by
   **`load_zone_id`** → material name. The existing site-wide `material` is the
@@ -26,9 +26,22 @@ multi-entry catalog with coherent per-zone references. This also closes **B-acc-
   from the **most recent successful export's load zones for that site**; before any
   export exists for a site, the per-zone section is **unavailable** and the site-wide
   material applies. Assigning per-zone is a *refine-and-re-export* action. **No new
-  detection endpoint.** _(This UX is the main item for the design-review gate to
-  confirm; fallback if judged too clunky: ship the backend `zone_materials` map +
-  defer the per-zone UI — but the proxy leans full (a).)_
+  detection endpoint.**
+- **Unmatched `zone_materials` key (detection-drift handling) — REQUIRED.** Zone ids
+  are only stable across exports when detection runs on the **same input + same
+  config** (post-D-0 determinism). If the operator changes a detection param (e.g.
+  `sample_interval`, `zone_min_stops`) between the discovery export and the refine
+  export, detected zone ids can shift, leaving a `zone_materials` key that references
+  a zone not present in the current export. Such an **unmatched key → logged warning +
+  fall back to the site-wide default**, never silently dropped, never a hard error.
+  This is **distinct from an unknown material *value*** (a typo'd material name), which
+  stays a hard **400**. Two failure modes, two responses: bad material name = operator
+  typo = 400; stale zone id = detection drift = warn + default.
+- **Caveat (documented + surfaced in UI):** per-zone assignments are reliable only when
+  the refine export uses the **same detection config** as the discovery export;
+  changing detection params can shift zone ids. The per-zone dropdown must show a clear
+  zone **label** (zone name/id, ideally with a location hint) so the operator knows
+  which physical zone they are assigning — not a bare id.
 
 ### 2. Catalog ids (closes B-acc-2)
 
@@ -57,6 +70,17 @@ fixture/golden. (Same discipline as B's `observed_pairs=None`.)
 - **Determinism:** multi-material output byte-identical across ≥3 runs (ids sorted by name).
 - **Unknown material in `zone_materials` → HTTP 400 fail-fast** before job start,
   listing valid names (consistent with A; each map value validated).
+- **Unmatched `zone_materials` key → warn + site-default (NOT 400, NOT silent drop).**
+  A key for a `load_zone_id` not detected in the current export logs a warning and the
+  zone uses the site-wide default; the job still succeeds. (The new gap the proxy
+  flagged — test the warning path explicitly.)
+- **All-default collapse (byte-identical edge):** `zone_materials` *provided* but every
+  value equals the site-wide default → output **byte-identical to the no-map path**
+  (catalog collapses to a single entry). Pins that "map present" vs "map absent" never
+  diverge when semantically identical, even though the code path differs.
+- **Single-material id stability:** the sorted-by-name scheme gives the lone material
+  `id: 1`, so the default `copper_ore` path stays byte-identical to A's hardcoded
+  `id: 1`. Assert explicitly — this is the backward-compat linchpin.
 
 ### 5. Scope fence + E-3 interaction
 
@@ -77,22 +101,34 @@ fixture/golden. (Same discipline as B's `observed_pairs=None`.)
 - `create_model` / `create_des_inputs`: thread the per-zone material map; set each DES
   load zone's `material` ref to its key; build the multi-entry catalog. Schedule
   (`create_material_schedule_from_trips`): each emitted item's material/density = the
-  load zone's assigned material.
-- `app.py`: accept + validate `zone_materials` (unknown → 400 fail-fast); pass through.
+  load zone's assigned material. The zone→material resolver **only consults
+  `zone_materials` for zone ids present in the current detection**; an unmatched key is
+  logged (warning) and that zone falls back to the site default.
+- `app.py`: accept + validate `zone_materials`. Validation is value-only — each map
+  value must be a known material name (**unknown → 400 fail-fast** listing valid names).
+  Keys are **not** validated against detected zones at request time (zones aren't known
+  until `process_site` runs); unmatched keys are handled in the resolver as warn+default.
+  Pass the map through to the job.
 - Frontend (ExportPanel): per-load-zone material dropdowns sourced from the last
-  successful export's zones (per ruling 1); posts `zone_materials` keyed by load_zone_id.
+  successful export's zones (per ruling 1); each row shows a clear zone label (name/id +
+  location hint), not a bare id; posts `zone_materials` keyed by load_zone_id. Surface
+  the same-detection-config caveat near the per-zone section.
 
 ## Testing
 
 Backend: per-zone coherence, catalog-cardinality (= distinct assigned), unknown-material
-400, determinism ≥3 runs, backward-compat (no map → byte-identical existing golden),
+**value** 400, **unmatched-key → warn + site-default (job still succeeds, no 400)**,
+**all-default-collapse → byte-identical to no-map path**, **single-material id:1**,
+determinism ≥3 runs, backward-compat (no map → byte-identical existing golden),
 E-3-xfail-still-trips. New multi-material golden fixture. Frontend: Vitest tests for the
-per-zone selectors (from F's stack). gstack: assign two materials to two zones → export →
-verify catalog + downloads. Adversarial review + proxy audit.
+per-zone selectors (from F's stack), including zone-label rendering. gstack: assign two
+materials to two zones → export → verify catalog + downloads. Adversarial review + proxy
+audit (proxy will look hard at the unmatched-key warning path + all-default byte-identical).
 
 ## Definition of done
 
-Per-zone `zone_materials` (config + UI), multi-entry catalog with unique sorted-by-name
-ids (B-acc-2 closed), per-zone schedule↔catalog↔ref coherence, unknown-material 400,
-backward-compat byte-identical, determinism ≥3 runs, E-3 xfail intact, full suite green,
-adversarial review + proxy audit pass.
+Per-zone `zone_materials` (config + UI with zone labels), multi-entry catalog with unique
+sorted-by-name ids (B-acc-2 closed), per-zone schedule↔catalog↔ref coherence,
+unknown-material-value 400, unmatched-key warn+site-default, all-default-collapse
+byte-identical, single-material id:1, backward-compat byte-identical, determinism ≥3 runs,
+E-3 xfail intact, full suite green, adversarial review + proxy audit pass.
