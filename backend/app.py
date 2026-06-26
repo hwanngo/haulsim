@@ -515,6 +515,16 @@ def _remove_subscriber(key: str, q: Queue):
         sse_subscribers[key].remove(q)
 
 
+@get("/api/materials")
+async def get_materials() -> Response:
+    """Get list of available materials derived from the module-level MATERIALS catalog."""
+    mats = MATERIALS.get("materials", []) if MATERIALS else []
+    return _json({"materials": [
+        {"name": m["name"], "display_name": m.get("display_name", m["name"])}
+        for m in mats
+    ]})
+
+
 @get("/api/sites")
 async def get_sites() -> Response:
     """Get list of available sites."""
@@ -599,6 +609,13 @@ async def export_files(data: Dict[str, Any]) -> Response:
                 material,
             )
         )
+        # Set "processing" SYNCHRONOUSLY before returning 202, so a same-site
+        # re-export overwrites any stale "completed" status from a prior run.
+        # Otherwise the SSE stream's first frame (which yields the current status
+        # on connect) would replay the previous run's "completed" + old files,
+        # and the frontend would render a false completion for the new job.
+        set_export_status(site_name, "processing", 0, "Export queued...")
+
         thread.daemon = True
         thread.start()
 
@@ -1023,6 +1040,7 @@ async def health_check() -> Response:
 
 app = Litestar(
     route_handlers=[
+        get_materials,
         get_sites,
         export_files,
         get_export_status_endpoint,

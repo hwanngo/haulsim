@@ -47,3 +47,34 @@ export type ImportEvent = z.infer<typeof importEventSchema>
 
 export const exportFileTypeSchema = z.enum(['model', 'des_inputs', 'ledger', 'routes_excel'])
 export type ExportFileType = z.infer<typeof exportFileTypeSchema>
+
+// Sub-project C: export UI schemas
+
+export const siteSchema = z.object({ site_name: z.string(), site_short: z.string(), site_id: z.number() })
+export const sitesResponseSchema = z.object({ sites: z.array(siteSchema) })
+export type Site = z.infer<typeof siteSchema>
+
+export const materialSchema = z.object({ name: z.string(), display_name: z.string() })
+export const materialsResponseSchema = z.object({ materials: z.array(materialSchema) })
+export type Material = z.infer<typeof materialSchema>
+
+export const exportConfigSchema = z.object({
+  limit: z.number(),
+  sample_interval: z.number(),
+  simplify_epsilon: z.number(),
+  max_node_distance: z.number(),
+  merge_tolerance: z.number(),
+  zone_grid_size: z.number(),
+  zone_min_stops: z.number(),
+  sim_time: z.number(),
+  material: z.string().optional(),
+})
+export type ExportConfig = z.infer<typeof exportConfigSchema>
+
+export const exportEventSchema = z.object({
+  status: z.enum(['idle', 'processing', 'completed', 'error']),
+  progress: z.number(),
+  message: z.string(),
+  files: exportFilesSchema,
+})
+export type ExportEvent = z.infer<typeof exportEventSchema>

@@ -187,6 +187,13 @@ class TestM1SecureFilename(unittest.TestCase):
 class TestExportMaterialValidation(unittest.TestCase):
     """Task 4: material validation returns 400 for unknown material names."""
 
+    def setUp(self):
+        # export_status is module-global; a prior test's successful POST now
+        # leaves the site in "processing" (set synchronously before 202), which
+        # would make a later POST to the same site 409 instead of reaching the
+        # material/400 path. Clear it so each test starts isolated.
+        app_module.export_status.clear()
+
     def test_export_unknown_material_returns_400(self):
         """Unknown material in export config → HTTP 400 listing valid names."""
         from litestar.testing import TestClient
@@ -232,6 +239,73 @@ class TestExportMaterialValidation(unittest.TestCase):
 
         self.assertNotEqual(resp.status_code, 400, resp.text)
         self.assertTrue(captured.get("started"), "Background thread should have started")
+
+
+class TestMaterialsEndpoint(unittest.TestCase):
+    """Task 1 (C): GET /api/materials returns the 5 materials with name+display_name."""
+
+    def test_materials_endpoint_lists_materials(self):
+        from litestar.testing import TestClient
+
+        with TestClient(app=app_module.app) as client:
+            resp = client.get("/api/materials")
+
+        self.assertEqual(resp.status_code, 200, resp.text)
+        mats = resp.json()["materials"]
+        names = {m["name"] for m in mats}
+        self.assertGreaterEqual(
+            names,
+            {"copper_ore", "iron_ore", "gold_ore", "coal", "overburden"},
+        )
+        for m in mats:
+            self.assertIn("display_name", m, f"missing display_name in {m}")
+
+
+class TestExportStaleStatusFix(unittest.TestCase):
+    """C review #1: a same-site re-export must overwrite a stale 'completed'
+    status SYNCHRONOUSLY before the 202 returns, so the SSE first-frame reflects
+    the NEW run (not the prior run's completed + old files)."""
+
+    def setUp(self):
+        app_module.export_status.clear()
+
+    def tearDown(self):
+        app_module.export_status.clear()
+
+    def test_post_export_overwrites_stale_completed_synchronously(self):
+        from litestar.testing import TestClient
+        site = "BhpSpence"
+        # Simulate a prior completed run leaving stale status + files.
+        app_module.set_export_status(site, "completed", 100, "done",
+                                     files={"model": "old_model.json"})
+
+        class _NoThread:
+            def __init__(self, *a, **k):
+                self.daemon = True
+
+            def start(self):
+                pass  # do NOT run process_export (would need the DB)
+
+        with mock.patch.object(app_module.threading, "Thread", _NoThread):
+            with TestClient(app=app_module.app) as client:
+                resp = client.post("/api/export", json={
+                    "site_name": site,
+                    "config": {"material": "copper_ore"},
+                    "export_model": True,
+                    "export_simulation": False,
+                    "export_routes_excel": False,
+                })
+
+        self.assertEqual(resp.status_code, 202, resp.text)
+        status = app_module.get_export_status(site)
+        self.assertEqual(
+            status.get("status"), "processing",
+            "stale 'completed' status was not overwritten before 202 returned",
+        )
+        self.assertNotEqual(
+            status.get("files"), {"model": "old_model.json"},
+            "stale files from the prior run leaked into the new run's status",
+        )
 
 
 if __name__ == "__main__":
