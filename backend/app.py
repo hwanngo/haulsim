@@ -126,6 +126,33 @@ def _resolve_material(raw):
             return None, _json({"error": str(e)}, 400)
     return material, None
 
+
+def _validate_export_config(config: dict):
+    """Validate numeric export config params that are PRESENT in the request.
+
+    Only params supplied by the caller are checked — omitted params use defaults
+    (which are always valid) and are not rejected here.
+
+    Returns (ok: bool, error_response). On success ok=True, error_response=None.
+    Mirrors the shape of _resolve_material.
+    """
+    checks = [
+        # (key, condition_fn, description)
+        ("limit",             lambda v: isinstance(v, int) and v > 0,       "limit must be an integer > 0"),
+        ("sample_interval",   lambda v: isinstance(v, int) and v > 0,       "sample_interval must be an integer > 0"),
+        ("simplify_epsilon",  lambda v: isinstance(v, (int, float)) and v > 0,  "simplify_epsilon must be a number > 0"),
+        ("max_node_distance", lambda v: isinstance(v, (int, float)) and v > 0,  "max_node_distance must be a number > 0"),
+        ("merge_tolerance",   lambda v: isinstance(v, (int, float)) and v >= 0, "merge_tolerance must be a number >= 0"),
+        ("zone_grid_size",    lambda v: isinstance(v, (int, float)) and v > 0,  "zone_grid_size must be a number > 0"),
+        ("zone_min_stops",    lambda v: isinstance(v, int) and v >= 1,       "zone_min_stops must be an integer >= 1"),
+        ("sim_time",          lambda v: isinstance(v, (int, float)) and v > 0,  "sim_time must be a number > 0"),
+    ]
+    for key, cond, msg in checks:
+        if key in config:
+            if not cond(config[key]):
+                return False, _json({"error": f"Invalid config: {msg}"}, 400)
+    return True, None
+
 # Status stores. NOTE: in-memory + single-process only — a multi-worker ASGI
 # deployment would not share these. Mutated from daemon threads, so guard with a
 # lock and bound the number of retained entries (M3).
@@ -636,6 +663,11 @@ async def export_files(data: Dict[str, Any]) -> Response:
         material, material_err = _resolve_material((config or {}).get("material"))
         if material_err:
             return material_err
+
+        # Validate numeric config params before starting the background job (C-f2).
+        config_ok, config_err = _validate_export_config(config or {})
+        if not config_ok:
+            return config_err
 
         # Start export in background thread
         thread = threading.Thread(

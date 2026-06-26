@@ -308,5 +308,133 @@ class TestExportStaleStatusFix(unittest.TestCase):
         )
 
 
+class TestExportNumericParamValidation(unittest.TestCase):
+    """C-f2: numeric export config params must be validated with 400 fail-fast
+    BEFORE the background job starts.  Only params that are PRESENT in the request
+    are validated; omitted params use safe defaults and must NOT be rejected.
+    """
+
+    def setUp(self):
+        # Isolate each test from prior export_status state (avoids 409 conflicts).
+        app_module.export_status.clear()
+
+    def tearDown(self):
+        app_module.export_status.clear()
+
+    # ------------------------------------------------------------------ helpers
+    def _post_export(self, config, mock_thread=None):
+        """POST /api/export with the given config dict.  Patches threading.Thread
+        to a no-op by default so the background job never actually starts."""
+        from litestar.testing import TestClient
+
+        class _NoThread:
+            daemon = True
+
+            def start(self):
+                pass
+
+        thread_factory = mock_thread or (lambda *a, **kw: _NoThread())
+
+        with mock.patch.object(app_module.threading, "Thread",
+                               side_effect=thread_factory):
+            with TestClient(app=app_module.app) as client:
+                return client.post(
+                    "/api/export",
+                    json={"site_name": "TestSite", "config": config},
+                )
+
+    # ------------------------------------------------------------------ 400 cases
+    def test_negative_limit_returns_400(self):
+        resp = self._post_export({"limit": -5})
+        self.assertEqual(resp.status_code, 400, resp.text)
+        self.assertIn("limit", resp.text.lower())
+
+    def test_zero_limit_returns_400(self):
+        resp = self._post_export({"limit": 0})
+        self.assertEqual(resp.status_code, 400, resp.text)
+
+    def test_zero_sample_interval_returns_400(self):
+        resp = self._post_export({"sample_interval": 0})
+        self.assertEqual(resp.status_code, 400, resp.text)
+
+    def test_zero_zone_min_stops_returns_400(self):
+        resp = self._post_export({"zone_min_stops": 0})
+        self.assertEqual(resp.status_code, 400, resp.text)
+
+    def test_thread_not_started_on_invalid_param(self):
+        """When validation fails the background thread must NOT be started."""
+        started = []
+
+        class _Sentinel:
+            daemon = True
+
+            def start(self):
+                started.append(True)
+
+        resp = self._post_export({"limit": -5},
+                                 mock_thread=lambda *a, **kw: _Sentinel())
+        self.assertEqual(resp.status_code, 400, resp.text)
+        self.assertEqual(started, [], "Thread.start() must NOT be called on 400")
+
+    def test_negative_simplify_epsilon_returns_400(self):
+        resp = self._post_export({"simplify_epsilon": -1.0})
+        self.assertEqual(resp.status_code, 400, resp.text)
+
+    def test_negative_max_node_distance_returns_400(self):
+        resp = self._post_export({"max_node_distance": 0.0})
+        self.assertEqual(resp.status_code, 400, resp.text)
+
+    def test_negative_merge_tolerance_returns_400(self):
+        resp = self._post_export({"merge_tolerance": -0.1})
+        self.assertEqual(resp.status_code, 400, resp.text)
+
+    def test_negative_zone_grid_size_returns_400(self):
+        resp = self._post_export({"zone_grid_size": -10.0})
+        self.assertEqual(resp.status_code, 400, resp.text)
+
+    def test_negative_sim_time_returns_400(self):
+        resp = self._post_export({"sim_time": -1})
+        self.assertEqual(resp.status_code, 400, resp.text)
+
+    # ------------------------------------------------------------------ 202 cases
+    def test_valid_request_omitted_numeric_params_returns_202(self):
+        """Omitting all numeric params uses defaults — must return 202, not 400."""
+        started = []
+
+        class _OkThread:
+            daemon = True
+
+            def start(self):
+                started.append(True)
+
+        resp = self._post_export({}, mock_thread=lambda *a, **kw: _OkThread())
+        self.assertEqual(resp.status_code, 202, resp.text)
+        self.assertEqual(started, [1], "Thread.start() must be called for valid request")
+
+    def test_valid_explicit_params_returns_202(self):
+        """Supplying valid (in-range) numeric params must still return 202."""
+        resp = self._post_export({
+            "limit": 5000,
+            "sample_interval": 30,
+            "simplify_epsilon": 0.5,
+            "max_node_distance": 100.0,
+            "merge_tolerance": 0.0,
+            "zone_grid_size": 50.0,
+            "zone_min_stops": 3,
+            "sim_time": 28800,
+        })
+        self.assertEqual(resp.status_code, 202, resp.text)
+
+    def test_merge_tolerance_zero_is_valid(self):
+        """merge_tolerance >= 0 — zero must pass validation."""
+        resp = self._post_export({"merge_tolerance": 0.0})
+        self.assertEqual(resp.status_code, 202, resp.text)
+
+    def test_zone_min_stops_one_is_valid(self):
+        """zone_min_stops >= 1 — value 1 must pass validation."""
+        resp = self._post_export({"zone_min_stops": 1})
+        self.assertEqual(resp.status_code, 202, resp.text)
+
+
 if __name__ == "__main__":
     unittest.main()
