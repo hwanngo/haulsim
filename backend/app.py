@@ -178,8 +178,7 @@ def _load_zones_summary_from_des_inputs(des_inputs_path):
     except Exception:
         return []
     return [
-        {"id": z.get("id"), "name": z.get("name"),
-         "hint": z.get("detected_location") or z.get("centroid")}
+        {"id": z.get("id"), "name": z.get("name"), "hint": None}
         for z in des_inputs.get("load_zones", [])
     ]
 

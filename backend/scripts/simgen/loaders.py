@@ -400,7 +400,7 @@ def resolve_zone_material_assignment(
         if zid not in detected_ids:
             warnings.append(
                 f"zone_materials key {zid} does not match any detected load zone; "
-                f"using site default '{site_material}' for all unmapped zones"
+                f"that mapping is ignored (the zone, if any, uses the site default '{site_material}')"
             )
 
     # Per-zone material name (mapped value if the zone is mapped, else site default).

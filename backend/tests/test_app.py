@@ -525,6 +525,11 @@ class TestZoneMaterialsValidation(unittest.TestCase):
         resp = self._post({"9999": "iron_ore"})
         self.assertEqual(resp.status_code, 202, resp.text)
 
+    def test_non_int_key_returns_400(self):
+        """A non-integer zone_materials key must return 400 (coverage gap)."""
+        resp = self._post({"abc": "iron_ore"})
+        self.assertEqual(resp.status_code, 400, resp.text)
+
 
 class TestLoadZonesSummaryHelpers(unittest.TestCase):
     """G fix: _load_zones_summary_from_model prefers model.json (non-null hint);

@@ -78,6 +78,10 @@ class TestResolveZoneMaterialAssignment(unittest.TestCase):
         self.assertEqual(set(r.catalog), {"copper_ore_1600"})
         self.assertEqual(r.zone_id_to_key, {1: "copper_ore_1600", 2: "copper_ore_1600"})
         self.assertTrue(any("99" in w for w in r.warnings))
+        self.assertTrue(
+            any("does not match any detected load zone" in w for w in r.warnings),
+            "Warning must contain the phrase 'does not match any detected load zone'",
+        )
 
     def test_catalog_is_exactly_distinct_assigned(self):
         # iron_ore assigned to both zones -> only iron_ore in catalog, no orphan default.
@@ -135,7 +139,7 @@ class TestSchedulePerZone(unittest.TestCase):
 
 class TestProcessSitePerZone(unittest.TestCase):
     def test_two_zone_materials_produce_multi_catalog(self):
-        import tempfile, json, os as _os
+        import tempfile
         import tests.golden.generate_golden as gg
 
         # Discover the detected load-zone ids from a baseline (no-map) export first,
