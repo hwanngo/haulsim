@@ -76,6 +76,7 @@ from backend.api.jobs import (
 )
 from backend.api.exports import ExportController
 from backend.api.imports import ImportController
+from backend.api.system import SystemController
 
 # Backward-compatibility aliases for names the test suite references with underscores
 _load_zones_summary_from_des_inputs = load_zones_summary_from_des_inputs
@@ -134,55 +135,11 @@ _validate_zone_materials = validate_zone_materials
 _validate_export_config = validate_export_config
 
 
-@get("/api/materials")
-async def get_materials() -> Response:
-    """Get list of available materials derived from the module-level MATERIALS catalog."""
-    mats = MATERIALS.get("materials", []) if MATERIALS else []
-    return _json({"materials": [
-        {"name": m["name"], "display_name": m.get("display_name", m["name"])}
-        for m in mats
-    ]})
-
-
-@get("/api/sites")
-async def get_sites() -> Response:
-    """Get list of available sites."""
-    try:
-        connection = get_connection()
-        if not connection:
-            return _json({"error": "Failed to connect to database"}, 500)
-
-        try:
-            # H3: context-managed cursor so it always closes.
-            with connection.cursor() as cursor:
-                sites = fetch_sites(cursor)
-            return _json({"sites": sites}, 200)
-        finally:
-            connection.close()
-    except Exception as e:
-        return _json({"error": str(e)}, 500)
-
-
-@get("/api/health")
-async def health_check() -> Response:
-    """Health check endpoint."""
-    return _json({"status": "ok"}, 200)
-
-
-@get("/api/metrics")
-async def get_metrics() -> Response:
-    """Return a read-only snapshot of in-memory process metrics (JSON)."""
-    return _json(obs.metrics.snapshot(), 200)
-
-
 app = Litestar(
     route_handlers=[
-        get_materials,
-        get_sites,
+        SystemController,
         ExportController,
         ImportController,
-        health_check,
-        get_metrics,
     ],
     cors_config=CORSConfig(allow_origins=_cors_origins),
 )
