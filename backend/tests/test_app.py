@@ -17,6 +17,8 @@ sys.path.insert(0, BACKEND_DIR)
 sys.path.insert(0, os.path.normpath(os.path.join(BACKEND_DIR, "..")))
 
 import app as app_module  # noqa: E402
+import backend.api.exports as exports_module  # noqa: E402
+import backend.api.jobs as jobs_module  # noqa: E402
 
 
 class FakeCursor:
@@ -192,7 +194,7 @@ class TestExportMaterialValidation(unittest.TestCase):
         # leaves the site in "processing" (set synchronously before 202), which
         # would make a later POST to the same site 409 instead of reaching the
         # material/400 path. Clear it so each test starts isolated.
-        app_module.export_status.clear()
+        jobs_module.export_status.clear()
 
     def test_export_unknown_material_returns_400(self):
         """Unknown material in export config → HTTP 400 listing valid names."""
@@ -200,7 +202,7 @@ class TestExportMaterialValidation(unittest.TestCase):
 
         with TestClient(app=app_module.app) as client:
             resp = client.post(
-                "/api/export",
+                "/api/exports",
                 json={
                     "site_name": "AnySite",
                     "config": {"material": "unobtainium"},
@@ -227,13 +229,13 @@ class TestExportMaterialValidation(unittest.TestCase):
 
             return _T()
 
-        with mock.patch.object(app_module, "get_export_status",
+        with mock.patch.object(exports_module, "get_export_status",
                                return_value={"status": "idle"}), \
-                mock.patch.object(app_module.threading, "Thread",
+                mock.patch.object(exports_module.threading, "Thread",
                                   side_effect=fake_thread):
             with TestClient(app=app_module.app) as client:
                 resp = client.post(
-                    "/api/export",
+                    "/api/exports",
                     json={"site_name": "AnySite"},
                 )
 
@@ -267,17 +269,17 @@ class TestExportStaleStatusFix(unittest.TestCase):
     the NEW run (not the prior run's completed + old files)."""
 
     def setUp(self):
-        app_module.export_status.clear()
+        jobs_module.export_status.clear()
 
     def tearDown(self):
-        app_module.export_status.clear()
+        jobs_module.export_status.clear()
 
     def test_post_export_overwrites_stale_completed_synchronously(self):
         from litestar.testing import TestClient
         site = "BhpSpence"
         # Simulate a prior completed run leaving stale status + files.
-        app_module.set_export_status(site, "completed", 100, "done",
-                                     files={"model": "old_model.json"})
+        jobs_module.set_export_status(site, "completed", 100, "done",
+                                      files={"model": "old_model.json"})
 
         class _NoThread:
             def __init__(self, *a, **k):
@@ -286,9 +288,9 @@ class TestExportStaleStatusFix(unittest.TestCase):
             def start(self):
                 pass  # do NOT run process_export (would need the DB)
 
-        with mock.patch.object(app_module.threading, "Thread", _NoThread):
+        with mock.patch.object(exports_module.threading, "Thread", _NoThread):
             with TestClient(app=app_module.app) as client:
-                resp = client.post("/api/export", json={
+                resp = client.post("/api/exports", json={
                     "site_name": site,
                     "config": {"material": "copper_ore"},
                     "export_model": True,
@@ -297,7 +299,7 @@ class TestExportStaleStatusFix(unittest.TestCase):
                 })
 
         self.assertEqual(resp.status_code, 202, resp.text)
-        status = app_module.get_export_status(site)
+        status = jobs_module.get_export_status(site)
         self.assertEqual(
             status.get("status"), "processing",
             "stale 'completed' status was not overwritten before 202 returned",
@@ -305,6 +307,11 @@ class TestExportStaleStatusFix(unittest.TestCase):
         self.assertNotEqual(
             status.get("files"), {"model": "old_model.json"},
             "stale files from the prior run leaked into the new run's status",
+        )
+        # Verify the 202 response carries a Location header pointing to the new resource.
+        self.assertEqual(
+            resp.headers.get("Location"), f"/api/exports/{site}",
+            "202 response must include Location header",
         )
 
 
@@ -316,14 +323,14 @@ class TestExportNumericParamValidation(unittest.TestCase):
 
     def setUp(self):
         # Isolate each test from prior export_status state (avoids 409 conflicts).
-        app_module.export_status.clear()
+        jobs_module.export_status.clear()
 
     def tearDown(self):
-        app_module.export_status.clear()
+        jobs_module.export_status.clear()
 
     # ------------------------------------------------------------------ helpers
     def _post_export(self, config, mock_thread=None):
-        """POST /api/export with the given config dict.  Patches threading.Thread
+        """POST /api/exports with the given config dict.  Patches threading.Thread
         to a no-op by default so the background job never actually starts."""
         from litestar.testing import TestClient
 
@@ -335,11 +342,11 @@ class TestExportNumericParamValidation(unittest.TestCase):
 
         thread_factory = mock_thread or (lambda *a, **kw: _NoThread())
 
-        with mock.patch.object(app_module.threading, "Thread",
+        with mock.patch.object(exports_module.threading, "Thread",
                                side_effect=thread_factory):
             with TestClient(app=app_module.app) as client:
                 return client.post(
-                    "/api/export",
+                    "/api/exports",
                     json={"site_name": "TestSite", "config": config},
                 )
 
@@ -444,10 +451,10 @@ class TestExportBoolParamRejection(unittest.TestCase):
 
     def setUp(self):
         # Isolate from prior export_status state (avoid 409 conflicts).
-        app_module.export_status.clear()
+        jobs_module.export_status.clear()
 
     def tearDown(self):
-        app_module.export_status.clear()
+        jobs_module.export_status.clear()
 
     def _post_export(self, config):
         from litestar.testing import TestClient
@@ -458,11 +465,11 @@ class TestExportBoolParamRejection(unittest.TestCase):
             def start(self):
                 pass
 
-        with mock.patch.object(app_module.threading, "Thread",
+        with mock.patch.object(exports_module.threading, "Thread",
                                side_effect=lambda *a, **kw: _NoThread()):
             with TestClient(app=app_module.app) as client:
                 return client.post(
-                    "/api/export",
+                    "/api/exports",
                     json={"site_name": "TestSite", "config": config},
                 )
 
@@ -489,10 +496,10 @@ class TestZoneMaterialsValidation(unittest.TestCase):
     KEYS are not validated here (load zones unknown until detection runs)."""
 
     def setUp(self):
-        app_module.export_status.clear()
+        jobs_module.export_status.clear()
 
     def tearDown(self):
-        app_module.export_status.clear()
+        jobs_module.export_status.clear()
 
     def _post(self, zone_materials):
         from litestar.testing import TestClient
@@ -503,10 +510,10 @@ class TestZoneMaterialsValidation(unittest.TestCase):
             def start(self):
                 pass
 
-        with mock.patch.object(app_module.threading, "Thread",
+        with mock.patch.object(exports_module.threading, "Thread",
                                side_effect=lambda *a, **kw: _NoThread()):
             with TestClient(app=app_module.app) as client:
-                return client.post("/api/export", json={
+                return client.post("/api/exports", json={
                     "site_name": "TestSite",
                     "config": {"material": "copper_ore", "zone_materials": zone_materials},
                 })
