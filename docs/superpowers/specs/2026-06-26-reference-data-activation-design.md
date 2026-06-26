@@ -144,6 +144,21 @@ Full suite must stay green.
 - The export UI material selector (built in sub-project C, which renders a dropdown
   over `materials.json` against this already-wired backend — zero backend change).
 
+## Review addendum (stakeholder-proxy must-fixes — APPROVED)
+
+1. **`display_name` fallback** — if a material entry lacks `display_name`, fall
+   back to its `name` key (e.g. `"copper_ore"`); never crash, never emit `"Ore"`.
+   Covered by a test.
+2. **Emission-site completeness** — before editing, run
+   `grep -n '"Ore"\|DEFAULT_MATERIAL_DENSITY' simulation_generator.py` and route
+   **every** literal emission point through the resolved values. The binding
+   criterion is "every material item carries the correct density," not "two sites."
+3. **Golden fixture** — if no golden `des_inputs.json` fixture exists, generating
+   one is part of this work. The stability assertion is **field-level** (all keys
+   byte-equal except `material`/`density`), never skipped for a missing fixture.
+4. **Keep the fallback constant** — retain `DEFAULT_MATERIAL_DENSITY = 1960.19` as
+   the documented fallback; cover the missing-field path (test #6). Do not delete it.
+
 ## Definition of done
 
 `materials.json` loaded via a typed accessor; `DEFAULT_MATERIAL_DENSITY` replaced
