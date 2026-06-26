@@ -587,7 +587,12 @@ def fetch_machines(cursor, site_name: Optional[str] = None) -> Dict[int, Dict]:
     if site_name:
         query += " WHERE m.`Site Name` = %s"
         params.append(site_name)
-    
+
+    # Deterministic row order: SELECT DISTINCT + JOIN has no inherent ordering, so
+    # without this the machines dict order (and thus downstream hauler id/group_id
+    # assignment) varies run-to-run. Order by the stable unique id.
+    query += " ORDER BY m.`Machine Unique Id`"
+
     cursor.execute(query, params)
     machines = {}
     for row in cursor.fetchall():
@@ -2995,12 +3000,14 @@ def find_connected_components(roads: List[Dict]) -> List[Set[int]]:
             graph[road_nodes[i]].add(road_nodes[i + 1])
             graph[road_nodes[i + 1]].add(road_nodes[i])
 
-    # BFS to find connected components
+    # BFS to find connected components. Iterate node ids and neighbours in sorted
+    # order so component discovery is deterministic (graph is built from sets, whose
+    # iteration order is not stable run-to-run).
     all_node_ids = set(graph.keys())
     visited = set()
     components = []
 
-    for node_id in all_node_ids:
+    for node_id in sorted(all_node_ids):
         if node_id not in visited:
             component = set()
             queue = deque([node_id])
@@ -3010,11 +3017,13 @@ def find_connected_components(roads: List[Dict]) -> List[Set[int]]:
                     continue
                 visited.add(current)
                 component.add(current)
-                for neighbor in graph[current]:
+                for neighbor in sorted(graph[current]):
                     if neighbor not in visited:
                         queue.append(neighbor)
             components.append(component)
 
+    # Stable component order (each is a set; order them by smallest node id).
+    components.sort(key=lambda s: min(s) if s else -1)
     return components
 
 
@@ -3050,7 +3059,9 @@ def find_center_nodes_for_haulers(
         """Find nearest node to (x, y) within a specific node set."""
         min_dist = float('inf')
         nearest = None
-        for nid in node_set:
+        # Sorted iteration: deterministic tie-break when nodes are equidistant
+        # (node_set is a set; its iteration order is not stable run-to-run).
+        for nid in sorted(node_set):
             if nid not in node_coords:
                 continue
             nx, ny = node_coords[nid]
