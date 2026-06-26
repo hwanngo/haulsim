@@ -101,6 +101,9 @@ MACHINES_LIST_PATH = os.path.join(
     "machines.json"
 )
 
+# Materials reference file (bulk material densities etc.)
+MATERIALS_PATH = os.path.join(reference_data_resolved, "materials.json")
+
 # Default configuration values
 DEFAULT_CONFIG = {
     "site": None,
@@ -152,8 +155,13 @@ LOADED_PAYLOAD_THRESHOLD = 50.0
 # Speed (m/s or model units) at/below which a telemetry point counts as a stop.
 STOPPED_SPEED_THRESHOLD = 5
 
-# Default material density (kg/m^3) used for material schedule generation.
+# Default material density (kg/m^3) used only as a fallback when a material or
+# its loose_density_tpm3 field is absent from materials.json.
 DEFAULT_MATERIAL_DENSITY = 1960.19
+# Default material name (must be a real reference_data/materials.json entry).
+DEFAULT_MATERIAL = "copper_ore"
+# materials.json densities are tonnes/m^3; the DES output contract is kg/m^3.
+TONNES_PER_M3_TO_KG_PER_M3 = 1000.0
 
 # Base value added to per-machine ids to form unique hauler "uid" values.
 HAULER_UID_BASE = 200
@@ -329,6 +337,86 @@ def load_machines_list(machines_list_path: Optional[str] = None) -> Dict[str, An
         print(f"  Machine specs will use defaults")
 
     return {}
+
+
+def load_materials(materials_path: Optional[str] = None) -> Dict[str, Any]:
+    """Load reference_data/materials.json. Returns {} (no raise) if absent."""
+    if materials_path is None:
+        materials_path = MATERIALS_PATH
+    elif not os.path.isabs(materials_path):
+        materials_path = os.path.join(backend_dir, materials_path)
+
+    if os.path.exists(materials_path):
+        try:
+            with open(materials_path, "r", encoding="utf-8") as f:
+                materials = json.load(f)
+            print(f"  Loaded materials from: {materials_path}")
+            return materials
+        except (json.JSONDecodeError, OSError, UnicodeDecodeError) as e:
+            print(f"  Warning: Could not load materials ({type(e).__name__}): {e}")
+    else:
+        print(f"  Materials file not found: {materials_path}; using default density")
+    return {}
+
+
+def _material_entries(materials: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    if not materials:
+        return []
+    return materials.get("materials", []) or []
+
+
+def _find_material(material_name: str, materials: Optional[Dict[str, Any]]) -> Optional[Dict]:
+    target = (material_name or "").strip().lower()
+    for entry in _material_entries(materials):
+        if str(entry.get("name", "")).strip().lower() == target:
+            return entry
+    return None
+
+
+def resolve_material_density(
+    material_name: str, materials: Optional[Dict[str, Any]] = None
+) -> float:
+    """Loose density in kg/m^3 for material_name from materials.json.
+
+    Falls back to DEFAULT_MATERIAL_DENSITY (with a warning) when the material or
+    its loose_density_tpm3 field is missing.
+    """
+    if materials is None:
+        materials = load_materials()
+    entry = _find_material(material_name, materials)
+    if entry is None:
+        print(f"  Warning: material '{material_name}' not in materials.json; "
+              f"using default density {DEFAULT_MATERIAL_DENSITY}")
+        return DEFAULT_MATERIAL_DENSITY
+    loose = entry.get("loose_density_tpm3")
+    if loose is None:
+        print(f"  Warning: material '{material_name}' has no loose_density_tpm3; "
+              f"using default density {DEFAULT_MATERIAL_DENSITY}")
+        return DEFAULT_MATERIAL_DENSITY
+    return float(loose) * TONNES_PER_M3_TO_KG_PER_M3
+
+
+def validate_material_name(material_name: str, materials: Dict[str, Any]) -> str:
+    """Return the canonical material name, or raise ValueError listing valid names."""
+    entry = _find_material(material_name, materials)
+    if entry is not None:
+        return str(entry["name"])
+    valid = sorted(str(e.get("name")) for e in _material_entries(materials))
+    raise ValueError(
+        f"Unknown material '{material_name}'. Valid materials: {', '.join(valid)}"
+    )
+
+
+def material_catalog_key(name: str, density: float) -> str:
+    """Catalog key '<name>_<int(density)>', e.g. 'copper_ore_1600'."""
+    return f"{name}_{int(density)}"
+
+
+def build_material_properties(name: str, density: float) -> Dict[str, Dict]:
+    """Single-material des_inputs material_properties catalog."""
+    return {material_catalog_key(name, density): {
+        "id": 1, "material": name, "density": density,
+    }}
 
 
 def get_machine_spec_from_list(
