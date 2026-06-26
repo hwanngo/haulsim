@@ -87,7 +87,15 @@ The application follows a **client-server architecture** with clear separation o
 <repo root>/                    # backend/ and frontend/ live at the repository root
                                 # (there is no webapp/ wrapper directory)
 ├── backend/                    # Litestar REST API and processing logic
-│   ├── app.py                  # Main Litestar application and API endpoints
+│   ├── app.py                  # Thin controller wiring (~62 lines): mounts ExportController,
+│   │                           #   ImportController, SystemController onto the Litestar app
+│   ├── api/                    # Resource-oriented HTTP controllers (added in REST refactor)
+│   │   ├── jobs.py             # Shared job machinery: status stores, SSE, validation,
+│   │   │                       #   file/error helpers (json_error, serve_job_file, sse_response,
+│   │   │                       #   resolve_material, validate_export_config, etc.)
+│   │   ├── exports.py          # ExportController — POST /api/exports + /{site}/events/files
+│   │   ├── imports.py          # ImportController — POST /api/imports + /{name}/events/files
+│   │   └── system.py           # SystemController — /api/sites, /materials, /health, /metrics
 │   ├── job_store.py            # DuckDB-backed durable export/import job state
 │   ├── obs.py                  # Structured JSON logging + thread-safe metrics
 │   ├── core/                   # Core AMT processing modules (import/cycle-analysis path)
@@ -329,7 +337,7 @@ Response: {success, records_count, records[]}
 ### 4.2 Export Data Flow
 
 ```
-User selects site → POST /api/export
+User selects site → POST /api/exports
     ↓
 Background thread: process_export()
     ↓
@@ -385,7 +393,7 @@ Status: completed → Files available for download
 
 ### 5.2 Export Endpoints
 
-**POST `/api/export`**
+**POST `/api/exports`**
 - Starts export process for a site (background thread `process_export()`)
 - Request: `{site_name, config: {material, zone_materials, limit, sample_interval,
   simplify_epsilon, max_node_distance, merge_tolerance, zone_grid_size,
@@ -395,52 +403,66 @@ Status: completed → Files available for download
 - Validation is fail-fast: out-of-range numeric params, booleans passed where a
   number is expected, and unknown materials return **400** before the job starts.
 - Concurrent export of the same site returns **409 Conflict**.
-- Response: `{message, site_name}`
+- Response: `{message, site_name}`; `Location: /api/exports/{site_name}`
 - Status: 202 Accepted (async processing)
 
-**GET `/api/export/status/<site_name>`**
-- Returns export status and progress (snapshot polling)
+**GET `/api/exports/{site_name}`**
+- Job-state resource: returns export status and progress (subsumes the old `/status` path)
 - Response: `{status, progress, message, files, load_zones?}`
 - Status values: `idle`, `processing`, `completed`, `interrupted`, `error`
 
-**GET `/api/export/events/<site_name>`** (Server-Sent Events)
+**GET `/api/exports/{site_name}/events`** (Server-Sent Events)
 - Streams live progress for an export. The export-complete event carries
   `load_zones: [{id, name, hint}]` where `hint` is the zone's detected `{x, y, z}`
   centroid (or `null`). This is read from `model.json` only at response time and is
   **never** serialized back into any artifact (model/des_inputs/ledger stay
   byte-identical). Operators use it to assign per-zone materials on re-export.
 
-**GET `/api/export/download/<site_name>/<file_type>`**
+**GET `/api/exports/{site_name}/files/{file_type}`**
 - Downloads a generated file
-- File types: `model`, `des_inputs`, `ledger` (`des_inputs` / `ledger` are gzipped)
+- File types: `model`, `des_inputs`, `ledger`, `routes_excel` (`des_inputs` / `ledger` are gzipped)
 
 ### 5.3 Import Endpoints
 
-**POST `/api/import`**
+**POST `/api/imports`**
 - Imports and parses raw gateway message files
-- Request: `multipart/form-data` with `files` and optional `site_name`, `export`
-- Supports: single file, multiple files, ZIP archives
+- Request: `multipart/form-data` with `files` and optional `site_name`, `export`,
+  `output_base_name`
+- Supports: single ZIP archive
 - Response: `{success, site_name, files_processed, records_count, records[]}`
-- If `export=true`: Returns 202 and starts background export
+- If `export=true`: Returns 202, starts background export, `Location: /api/imports/{name}`
+  where `{name}` is `output_base_name` if supplied, otherwise `site_name`
 
-**GET `/api/import/status/<site_name>`**
-- Returns import+export status (when export=true)
-- Same format as export status endpoint
+**GET `/api/imports/{name}`**
+- Job-state resource: returns import+export status (same format as export job resource)
 
-**GET `/api/import/events/<site_name>`** (Server-Sent Events)
+**GET `/api/imports/{name}/events`** (Server-Sent Events)
 - Streams live import+export progress (same event shape as the export SSE stream)
 
-**GET `/api/import/download/<site_name>/<file_type>`**
+**GET `/api/imports/{name}/files/{file_type}`**
 - Downloads exported file from import process
-- Same as export download endpoint
+- File types: `model`, `des_inputs`, `ledger`, `routes_excel` (same as export download)
 
-### 5.4 Health Check
+### 5.4 REST Conventions
+
+The API follows resource-oriented REST conventions:
+
+- **Plural collections**: `/api/exports` and `/api/imports` are the collection resources.
+- **Job resources**: Each submitted job is a resource at `/{site_name}` (export) or
+  `/{name}` (import), with `events` and `files` sub-resources for SSE streaming and
+  file download respectively.
+- **`Location` header on `202`**: Both POST endpoints return `202 Accepted` with a
+  `Location` header pointing to the job-state resource (`GET /{site_name}` or `GET /{name}`).
+- **Site/name-keyed**: Jobs are keyed by site name (export) or `output_base_name` /
+  `site_name` (import). A concurrent export for the same site returns `409 Conflict`.
+
+### 5.5 Health Check
 
 **GET `/api/health`**
 - Health check endpoint
 - Response: `{status: "ok"}`
 
-### 5.5 Reference & Observability
+### 5.6 Reference & Observability
 
 **GET `/api/materials`**
 - Lists the materials from `reference_data/materials.json` (single source of truth

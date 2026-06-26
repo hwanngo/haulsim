@@ -80,7 +80,7 @@ function ImportButton({ onImportComplete }: ImportButtonProps) {
   const startSSE = (baseName: string) => {
     if (eventSourceRef.current) eventSourceRef.current.close()
 
-    const eventSource = new EventSource(`/api/import/events/${encodeURIComponent(baseName)}`)
+    const eventSource = new EventSource(`/api/imports/${encodeURIComponent(baseName)}/events`)
     eventSourceRef.current = eventSource
 
     eventSource.onmessage = (event: MessageEvent) => {
@@ -133,7 +133,7 @@ function ImportButton({ onImportComplete }: ImportButtonProps) {
   const handleDownloadFile = async (fileType: ExportFileType, filename?: string) => {
     try {
       const response = await fetch(
-        `/api/import/download/${encodeURIComponent(importBaseName)}/${fileType}`
+        `/api/imports/${encodeURIComponent(importBaseName)}/files/${fileType}`
       )
       if (!response.ok) throw new Error('Download failed')
       const blob = await response.blob()
@@ -238,7 +238,7 @@ function ImportButton({ onImportComplete }: ImportButtonProps) {
         setError('Upload cancelled')
       })
 
-      xhr.open('POST', '/api/import')
+      xhr.open('POST', '/api/imports')
       setStatus('parsing')
       setMessage('Parsing files...')
       xhr.send(formData)

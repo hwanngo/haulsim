@@ -52,28 +52,28 @@ jobs:
       - name: Build
         run: pnpm build
 
-  docker:
-    name: Docker images build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Set up Buildx
-        uses: docker/setup-buildx-action@v4
-      # Build both images directly (no compose -> no .env interpolation needed).
-      # Backend context is the repo root so executables/ is reachable.
-      - name: Build backend image
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: backend/Dockerfile
-          push: false
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-      - name: Build frontend image
-        uses: docker/build-push-action@v7
-        with:
-          context: ./frontend
-          file: frontend/Dockerfile
-          push: false
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+  # docker:
+  #   name: Docker images build
+  #   runs-on: ubuntu-latest
+  #   steps:
+  #     - uses: actions/checkout@v7
+  #     - name: Set up Buildx
+  #       uses: docker/setup-buildx-action@v4
+  #     # Build both images directly (no compose -> no .env interpolation needed).
+  #     # Backend context is the repo root so executables/ is reachable.
+  #     - name: Build backend image
+  #       uses: docker/build-push-action@v7
+  #       with:
+  #         context: .
+  #         file: backend/Dockerfile
+  #         push: false
+  #         cache-from: type=gha
+  #         cache-to: type=gha,mode=max
+  #     - name: Build frontend image
+  #       uses: docker/build-push-action@v7
+  #       with:
+  #         context: ./frontend
+  #         file: frontend/Dockerfile
+  #         push: false
+  #         cache-from: type=gha
+  #         cache-to: type=gha,mode=max

@@ -244,8 +244,8 @@ describe('ExportPanel', () => {
           ],
         }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
       }
-      if (u.includes('/api/export')) {
-        // POST /api/export → 202 Accepted; the panel then opens an EventSource.
+      if (u.includes('/api/exports')) {
+        // POST /api/exports → 202 Accepted; the panel then opens an EventSource.
         return Promise.resolve(new Response('{}', { status: 202 }))
       }
       return Promise.reject(new Error(`Unexpected fetch: ${u}`))

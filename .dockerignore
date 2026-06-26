@@ -43,3 +43,4 @@ db/*.duckdb
 .vscode/
 .idea/
 .gstack/
+*superpowers*

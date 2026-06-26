@@ -278,7 +278,7 @@ export default function ExportPanel() {
       eventSourceRef.current = null
     }
 
-    const es = new EventSource(`/api/export/events/${encodeURIComponent(siteName)}`)
+    const es = new EventSource(`/api/exports/${encodeURIComponent(siteName)}/events`)
     eventSourceRef.current = es
 
     es.onmessage = (event: MessageEvent) => {
@@ -358,7 +358,7 @@ export default function ExportPanel() {
     if (Object.keys(zm).length > 0) outboundConfig.zone_materials = zm
 
     try {
-      const resp = await fetch('/api/export', {
+      const resp = await fetch('/api/exports', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -405,7 +405,7 @@ export default function ExportPanel() {
   const handleDownload = async (fileType: ExportFileType, filename?: string) => {
     try {
       const resp = await fetch(
-        `/api/export/download/${encodeURIComponent(selectedSite)}/${fileType}`
+        `/api/exports/${encodeURIComponent(selectedSite)}/files/${fileType}`
       )
       if (!resp.ok) throw new Error(`Download failed: ${resp.status}`)
       const blob = await resp.blob()

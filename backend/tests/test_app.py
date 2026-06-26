@@ -17,6 +17,9 @@ sys.path.insert(0, BACKEND_DIR)
 sys.path.insert(0, os.path.normpath(os.path.join(BACKEND_DIR, "..")))
 
 import app as app_module  # noqa: E402
+import backend.api.exports as exports_module  # noqa: E402
+import backend.api.imports as imports_module  # noqa: E402
+import backend.api.jobs as jobs_module  # noqa: E402
 
 
 class FakeCursor:
@@ -68,23 +71,23 @@ class TestC1ConnectionClosed(unittest.TestCase):
         cur = FakeCursor(raise_on_execute=True)
         conn = FakeConnection(cursor=cur)
 
-        with mock.patch.object(app_module, "get_connection", return_value=conn):
+        with mock.patch.object(imports_module, "get_connection", return_value=conn):
             # An IP set is required to reach cursor.execute().
             telemetry = [("10.0.0.1", 100, 1.0, 2.0)]
             with mock.patch.object(
-                app_module, "convert_imported_records_to_telemetry",
+                imports_module, "convert_imported_records_to_telemetry",
                 return_value=telemetry,
             ), mock.patch.object(
-                app_module, "extract_zones_from_import",
+                imports_module, "extract_zones_from_import",
                 return_value=([], []),
             ), mock.patch.object(
-                app_module, "load_machine_templates", return_value={},
+                imports_module, "load_machine_templates", return_value={},
             ), mock.patch.object(
-                app_module, "load_machines_list", return_value={},
+                imports_module, "load_machines_list", return_value={},
             ), mock.patch.object(
-                app_module, "process_site", return_value=None,
+                imports_module, "process_site", return_value=None,
             ):
-                app_module.process_import_and_export(
+                imports_module.process_import_and_export(
                     site_name="S",
                     parse_result={},
                     records=[],
@@ -104,21 +107,21 @@ class TestM5DbUnavailable(unittest.TestCase):
         def fake_set_import_status(name, status, *a, **k):
             captured.setdefault("statuses", []).append(status)
 
-        with mock.patch.object(app_module, "get_connection", return_value=None), \
+        with mock.patch.object(imports_module, "get_connection", return_value=None), \
                 mock.patch.object(
-                    app_module, "convert_imported_records_to_telemetry",
+                    imports_module, "convert_imported_records_to_telemetry",
                     return_value=[("10.0.0.1", 100, 1.0, 2.0)],
                 ), \
                 mock.patch.object(
-                    app_module, "extract_zones_from_import",
+                    imports_module, "extract_zones_from_import",
                     return_value=([], []),
                 ), \
                 mock.patch.object(
-                    app_module, "set_import_status",
+                    imports_module, "set_import_status",
                     side_effect=fake_set_import_status,
                 ), \
-                mock.patch.object(app_module, "process_site") as mock_process:
-            app_module.process_import_and_export(
+                mock.patch.object(imports_module, "process_site") as mock_process:
+            imports_module.process_import_and_export(
                 site_name="S",
                 parse_result={},
                 records=[],
@@ -159,17 +162,17 @@ class TestM1SecureFilename(unittest.TestCase):
             zf.writestr("f0.dat", b"x")
         buf.seek(0)
 
-        with mock.patch.object(app_module, "parse_gateway_files",
+        with mock.patch.object(imports_module, "parse_gateway_files",
                                return_value={"ok": True}), \
-                mock.patch.object(app_module, "process_parser_output",
+                mock.patch.object(imports_module, "process_parser_output",
                                   return_value=[{"a": 1}]), \
-                mock.patch.object(app_module.threading, "Thread",
+                mock.patch.object(imports_module.threading, "Thread",
                                   side_effect=fake_thread), \
-                mock.patch.object(app_module.os.path, "exists",
+                mock.patch.object(imports_module.os.path, "exists",
                                   return_value=True):
             with TestClient(app=app_module.app) as client:
                 resp = client.post(
-                    "/api/import",
+                    "/api/imports",
                     data={
                         "output_base_name": "../../../etc/passwd",
                         "export": "true",
@@ -192,7 +195,7 @@ class TestExportMaterialValidation(unittest.TestCase):
         # leaves the site in "processing" (set synchronously before 202), which
         # would make a later POST to the same site 409 instead of reaching the
         # material/400 path. Clear it so each test starts isolated.
-        app_module.export_status.clear()
+        jobs_module.export_status.clear()
 
     def test_export_unknown_material_returns_400(self):
         """Unknown material in export config → HTTP 400 listing valid names."""
@@ -200,7 +203,7 @@ class TestExportMaterialValidation(unittest.TestCase):
 
         with TestClient(app=app_module.app) as client:
             resp = client.post(
-                "/api/export",
+                "/api/exports",
                 json={
                     "site_name": "AnySite",
                     "config": {"material": "unobtainium"},
@@ -227,13 +230,13 @@ class TestExportMaterialValidation(unittest.TestCase):
 
             return _T()
 
-        with mock.patch.object(app_module, "get_export_status",
+        with mock.patch.object(exports_module, "get_export_status",
                                return_value={"status": "idle"}), \
-                mock.patch.object(app_module.threading, "Thread",
+                mock.patch.object(exports_module.threading, "Thread",
                                   side_effect=fake_thread):
             with TestClient(app=app_module.app) as client:
                 resp = client.post(
-                    "/api/export",
+                    "/api/exports",
                     json={"site_name": "AnySite"},
                 )
 
@@ -267,17 +270,17 @@ class TestExportStaleStatusFix(unittest.TestCase):
     the NEW run (not the prior run's completed + old files)."""
 
     def setUp(self):
-        app_module.export_status.clear()
+        jobs_module.export_status.clear()
 
     def tearDown(self):
-        app_module.export_status.clear()
+        jobs_module.export_status.clear()
 
     def test_post_export_overwrites_stale_completed_synchronously(self):
         from litestar.testing import TestClient
         site = "BhpSpence"
         # Simulate a prior completed run leaving stale status + files.
-        app_module.set_export_status(site, "completed", 100, "done",
-                                     files={"model": "old_model.json"})
+        jobs_module.set_export_status(site, "completed", 100, "done",
+                                      files={"model": "old_model.json"})
 
         class _NoThread:
             def __init__(self, *a, **k):
@@ -286,9 +289,9 @@ class TestExportStaleStatusFix(unittest.TestCase):
             def start(self):
                 pass  # do NOT run process_export (would need the DB)
 
-        with mock.patch.object(app_module.threading, "Thread", _NoThread):
+        with mock.patch.object(exports_module.threading, "Thread", _NoThread):
             with TestClient(app=app_module.app) as client:
-                resp = client.post("/api/export", json={
+                resp = client.post("/api/exports", json={
                     "site_name": site,
                     "config": {"material": "copper_ore"},
                     "export_model": True,
@@ -297,7 +300,7 @@ class TestExportStaleStatusFix(unittest.TestCase):
                 })
 
         self.assertEqual(resp.status_code, 202, resp.text)
-        status = app_module.get_export_status(site)
+        status = jobs_module.get_export_status(site)
         self.assertEqual(
             status.get("status"), "processing",
             "stale 'completed' status was not overwritten before 202 returned",
@@ -305,6 +308,11 @@ class TestExportStaleStatusFix(unittest.TestCase):
         self.assertNotEqual(
             status.get("files"), {"model": "old_model.json"},
             "stale files from the prior run leaked into the new run's status",
+        )
+        # Verify the 202 response carries a Location header pointing to the new resource.
+        self.assertEqual(
+            resp.headers.get("Location"), f"/api/exports/{site}",
+            "202 response must include Location header",
         )
 
 
@@ -316,14 +324,14 @@ class TestExportNumericParamValidation(unittest.TestCase):
 
     def setUp(self):
         # Isolate each test from prior export_status state (avoids 409 conflicts).
-        app_module.export_status.clear()
+        jobs_module.export_status.clear()
 
     def tearDown(self):
-        app_module.export_status.clear()
+        jobs_module.export_status.clear()
 
     # ------------------------------------------------------------------ helpers
     def _post_export(self, config, mock_thread=None):
-        """POST /api/export with the given config dict.  Patches threading.Thread
+        """POST /api/exports with the given config dict.  Patches threading.Thread
         to a no-op by default so the background job never actually starts."""
         from litestar.testing import TestClient
 
@@ -335,11 +343,11 @@ class TestExportNumericParamValidation(unittest.TestCase):
 
         thread_factory = mock_thread or (lambda *a, **kw: _NoThread())
 
-        with mock.patch.object(app_module.threading, "Thread",
+        with mock.patch.object(exports_module.threading, "Thread",
                                side_effect=thread_factory):
             with TestClient(app=app_module.app) as client:
                 return client.post(
-                    "/api/export",
+                    "/api/exports",
                     json={"site_name": "TestSite", "config": config},
                 )
 
@@ -444,10 +452,10 @@ class TestExportBoolParamRejection(unittest.TestCase):
 
     def setUp(self):
         # Isolate from prior export_status state (avoid 409 conflicts).
-        app_module.export_status.clear()
+        jobs_module.export_status.clear()
 
     def tearDown(self):
-        app_module.export_status.clear()
+        jobs_module.export_status.clear()
 
     def _post_export(self, config):
         from litestar.testing import TestClient
@@ -458,11 +466,11 @@ class TestExportBoolParamRejection(unittest.TestCase):
             def start(self):
                 pass
 
-        with mock.patch.object(app_module.threading, "Thread",
+        with mock.patch.object(exports_module.threading, "Thread",
                                side_effect=lambda *a, **kw: _NoThread()):
             with TestClient(app=app_module.app) as client:
                 return client.post(
-                    "/api/export",
+                    "/api/exports",
                     json={"site_name": "TestSite", "config": config},
                 )
 
@@ -489,10 +497,10 @@ class TestZoneMaterialsValidation(unittest.TestCase):
     KEYS are not validated here (load zones unknown until detection runs)."""
 
     def setUp(self):
-        app_module.export_status.clear()
+        jobs_module.export_status.clear()
 
     def tearDown(self):
-        app_module.export_status.clear()
+        jobs_module.export_status.clear()
 
     def _post(self, zone_materials):
         from litestar.testing import TestClient
@@ -503,10 +511,10 @@ class TestZoneMaterialsValidation(unittest.TestCase):
             def start(self):
                 pass
 
-        with mock.patch.object(app_module.threading, "Thread",
+        with mock.patch.object(exports_module.threading, "Thread",
                                side_effect=lambda *a, **kw: _NoThread()):
             with TestClient(app=app_module.app) as client:
-                return client.post("/api/export", json={
+                return client.post("/api/exports", json={
                     "site_name": "TestSite",
                     "config": {"material": "copper_ore", "zone_materials": zone_materials},
                 })
@@ -559,7 +567,7 @@ class TestLoadZonesSummaryHelpers(unittest.TestCase):
                  "detected_location": {"x": 100.0, "y": 200.0, "z": 300.0}},
                 {"id": 2, "name": "Load zone 2"},  # no detected_location
             ])
-            result = app_module._load_zones_summary_from_model(model_path)
+            result = jobs_module.load_zones_summary_from_model(model_path)
 
         self.assertEqual(len(result), 2)
         self.assertEqual(result[0]["id"], 1)
@@ -570,23 +578,23 @@ class TestLoadZonesSummaryHelpers(unittest.TestCase):
         self.assertIsNone(result[1]["hint"], "hint must be None when detected_location absent")
 
     def test_model_helper_missing_file_returns_empty(self):
-        """_load_zones_summary_from_model: missing path yields []."""
-        result = app_module._load_zones_summary_from_model("/nonexistent/model.json")
+        """load_zones_summary_from_model: missing path yields []."""
+        result = jobs_module.load_zones_summary_from_model("/nonexistent/model.json")
         self.assertEqual(result, [])
 
     def test_model_helper_corrupt_file_returns_empty(self):
-        """_load_zones_summary_from_model: corrupt JSON yields [] (best-effort)."""
+        """load_zones_summary_from_model: corrupt JSON yields [] (best-effort)."""
         import tempfile, os
         with tempfile.TemporaryDirectory() as d:
             bad = os.path.join(d, "model.json")
             with open(bad, "w") as f:
                 f.write("not json{{")
-            result = app_module._load_zones_summary_from_model(bad)
+            result = jobs_module.load_zones_summary_from_model(bad)
         self.assertEqual(result, [])
 
     # ------------------------------------------------------------------ chooser
     def test_chooser_prefers_model_over_des_inputs(self):
-        """_pick_load_zones_summary: model present → uses model (non-null hints)."""
+        """pick_load_zones_summary: model present → uses model (non-null hints)."""
         import tempfile, os
         with tempfile.TemporaryDirectory() as d:
             model_path = os.path.join(d, "model.json")
@@ -597,30 +605,125 @@ class TestLoadZonesSummaryHelpers(unittest.TestCase):
             self._make_des_inputs_gz(des_path, [
                 {"id": 1, "name": "LZ1"}  # no location
             ])
-            result = app_module._pick_load_zones_summary(model_path, des_path)
+            result = jobs_module.pick_load_zones_summary(model_path, des_path)
 
         self.assertEqual(len(result), 1)
         self.assertIsNotNone(result[0]["hint"], "chooser must prefer model (non-null hint)")
         self.assertEqual(result[0]["hint"]["x"], 1.0)
 
     def test_chooser_falls_back_to_des_inputs_when_no_model(self):
-        """_pick_load_zones_summary: model absent → uses des_inputs (hint null)."""
+        """pick_load_zones_summary: model absent → uses des_inputs (hint null)."""
         import tempfile, os
         with tempfile.TemporaryDirectory() as d:
             des_path = os.path.join(d, "des.json.gz")
             self._make_des_inputs_gz(des_path, [
                 {"id": 1, "name": "LZ1"}
             ])
-            result = app_module._pick_load_zones_summary(None, des_path)
+            result = jobs_module.pick_load_zones_summary(None, des_path)
 
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0]["id"], 1)
         self.assertIsNone(result[0]["hint"])
 
     def test_chooser_no_artifacts_returns_empty(self):
-        """_pick_load_zones_summary: both absent → []."""
-        result = app_module._pick_load_zones_summary(None, None)
+        """pick_load_zones_summary: both absent → []."""
+        result = jobs_module.pick_load_zones_summary(None, None)
         self.assertEqual(result, [])
+
+
+class TestNotCompletedMessages(unittest.TestCase):
+    """I-1: the not-completed message differs between export and import flows.
+
+    Export → "Export not completed"
+    Import → "Import/export not completed"
+    """
+
+    def setUp(self):
+        jobs_module.export_status.clear()
+        jobs_module.import_status.clear()
+
+    def tearDown(self):
+        jobs_module.export_status.clear()
+        jobs_module.import_status.clear()
+
+    def test_export_files_not_completed_returns_export_message(self):
+        """GET /api/exports/{site}/files/model when status=processing → 400 'Export not completed'."""
+        from litestar.testing import TestClient
+
+        site = "TestExportSite"
+        jobs_module.set_export_status(site, "processing", 0, "")
+
+        with TestClient(app=app_module.app) as client:
+            resp = client.get(f"/api/exports/{site}/files/model")
+
+        self.assertEqual(resp.status_code, 400, resp.text)
+        self.assertEqual(resp.json().get("error"), "Export not completed")
+
+    def test_import_files_not_completed_returns_import_message(self):
+        """GET /api/imports/{name}/files/model when status=processing → 400 'Import/export not completed'."""
+        from litestar.testing import TestClient
+
+        name = "TestImportSite"
+        jobs_module.set_import_status(name, "processing", 0, "")
+
+        with TestClient(app=app_module.app) as client:
+            resp = client.get(f"/api/imports/{name}/files/model")
+
+        self.assertEqual(resp.status_code, 400, resp.text)
+        self.assertEqual(resp.json().get("error"), "Import/export not completed")
+
+
+class TestImportLocation202(unittest.TestCase):
+    """M4: POST /api/imports returning 202 must include Location: /api/imports/{sse_key}."""
+
+    def test_import_202_includes_location_header(self):
+        """A successful import POST (export=true) must return Location pointing to the SSE key."""
+        from litestar.testing import TestClient
+        import io as _io
+        import zipfile as _zip
+
+        buf = _io.BytesIO()
+        with _zip.ZipFile(buf, "w") as zf:
+            zf.writestr("f0.dat", b"x")
+        buf.seek(0)
+
+        captured = {}
+
+        def fake_thread(target=None, args=(), **kwargs):
+            captured["output_base_name"] = args[4]
+
+            class _T:
+                daemon = True
+
+                def start(self):
+                    pass
+
+            return _T()
+
+        with mock.patch.object(imports_module, "parse_gateway_files",
+                               return_value={"ok": True}), \
+                mock.patch.object(imports_module, "process_parser_output",
+                                  return_value=[{"a": 1}]), \
+                mock.patch.object(imports_module.threading, "Thread",
+                                  side_effect=fake_thread), \
+                mock.patch.object(imports_module.os.path, "exists",
+                                  return_value=True):
+            with TestClient(app=app_module.app) as client:
+                resp = client.post(
+                    "/api/imports",
+                    data={"export": "true"},
+                    files={"files": ("data.zip", buf, "application/zip")},
+                )
+
+        self.assertEqual(resp.status_code, 202, resp.text)
+        # sse_key = output_base_name when not overridden, which falls back to
+        # site_name ("DefaultSite") since no output_base_name was provided.
+        site_name = "DefaultSite"
+        expected_location = f"/api/imports/{site_name}"
+        self.assertEqual(
+            resp.headers.get("Location"), expected_location,
+            f"202 response must include Location: {expected_location}",
+        )
 
 
 if __name__ == "__main__":
