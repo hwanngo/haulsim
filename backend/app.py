@@ -184,6 +184,42 @@ def _load_zones_summary_from_des_inputs(des_inputs_path):
     ]
 
 
+def _load_zones_summary_from_model(model_path):
+    """Build the export-complete `load_zones` summary from model.json.
+
+    model.json load zones carry `detected_location: {x, y, z}` (the centroid),
+    so the hint field will be non-null for every zone that has one.
+
+    Shape: [{id, name, hint}] where hint = zone.get("detected_location") or None.
+    Best-effort: any read/parse failure yields [] rather than failing the export.
+    """
+    if not model_path or not os.path.exists(model_path):
+        return []
+    try:
+        with open(model_path, "r") as f:
+            model = json.loads(f.read())
+    except Exception:
+        return []
+    return [
+        {"id": z.get("id"), "name": z.get("name"),
+         "hint": z.get("detected_location") or None}
+        for z in model.get("load_zones", [])
+    ]
+
+
+def _pick_load_zones_summary(model_path, des_inputs_path):
+    """Choose the richest available source for the load-zones summary.
+
+    Preference: model.json (carries detected_location → non-null hint) when
+    present; falls back to des_inputs.json.gz (name only, hint null) when the
+    model artifact was not produced (e.g. export_model=False run).
+    Both absent → [].
+    """
+    if model_path and os.path.exists(model_path):
+        return _load_zones_summary_from_model(model_path)
+    return _load_zones_summary_from_des_inputs(des_inputs_path)
+
+
 def _validate_export_config(config: dict):
     """Validate numeric export config params that are PRESENT in the request.
 
@@ -585,11 +621,13 @@ def process_export(
                         if os.path.exists(path):
                             files[key] = os.path.basename(path)
 
-                    # Surface detected load zones to the frontend. Built by READING
-                    # the already-written des_inputs artifact — NOT serialized back
-                    # into any artifact (G, binding audit condition 1).
-                    load_zones_summary = _load_zones_summary_from_des_inputs(
-                        result.get("des_inputs")
+                    # Surface detected load zones to the frontend. Prefer model.json
+                    # (carries detected_location → non-null hint); fall back to
+                    # des_inputs.json.gz when model was not produced (export_model=False).
+                    # Read-only: NOT serialized back into any artifact (G binding).
+                    load_zones_summary = _pick_load_zones_summary(
+                        result.get("model"),
+                        result.get("des_inputs"),
                     )
 
                     set_export_status(

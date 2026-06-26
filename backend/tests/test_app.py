@@ -526,5 +526,97 @@ class TestZoneMaterialsValidation(unittest.TestCase):
         self.assertEqual(resp.status_code, 202, resp.text)
 
 
+class TestLoadZonesSummaryHelpers(unittest.TestCase):
+    """G fix: _load_zones_summary_from_model prefers model.json (non-null hint);
+    falls back to des_inputs when model is absent."""
+
+    # ------------------------------------------------------------------ helpers
+    def _make_model_json(self, path, zones):
+        """Write a minimal model.json with the given load_zones list."""
+        import json as _json
+        with open(path, "w") as f:
+            _json.dump({"load_zones": zones}, f)
+
+    def _make_des_inputs_gz(self, path, zones):
+        """Write a minimal des_inputs.json.gz with the given load_zones list."""
+        import json as _json, gzip as _gzip
+        with _gzip.open(path, "wb") as f:
+            f.write(_json.dumps({"load_zones": zones}).encode())
+
+    # ------------------------------------------------------------------ model helper
+    def test_model_helper_returns_detected_location_as_hint(self):
+        """_load_zones_summary_from_model: hint is the detected_location dict."""
+        import tempfile, os
+        with tempfile.TemporaryDirectory() as d:
+            model_path = os.path.join(d, "model.json")
+            self._make_model_json(model_path, [
+                {"id": 1, "name": "Load zone 1",
+                 "detected_location": {"x": 100.0, "y": 200.0, "z": 300.0}},
+                {"id": 2, "name": "Load zone 2"},  # no detected_location
+            ])
+            result = app_module._load_zones_summary_from_model(model_path)
+
+        self.assertEqual(len(result), 2)
+        self.assertEqual(result[0]["id"], 1)
+        self.assertEqual(result[0]["name"], "Load zone 1")
+        self.assertIsNotNone(result[0]["hint"], "hint must be non-null when detected_location present")
+        self.assertEqual(result[0]["hint"]["x"], 100.0)
+        self.assertEqual(result[0]["hint"]["y"], 200.0)
+        self.assertIsNone(result[1]["hint"], "hint must be None when detected_location absent")
+
+    def test_model_helper_missing_file_returns_empty(self):
+        """_load_zones_summary_from_model: missing path yields []."""
+        result = app_module._load_zones_summary_from_model("/nonexistent/model.json")
+        self.assertEqual(result, [])
+
+    def test_model_helper_corrupt_file_returns_empty(self):
+        """_load_zones_summary_from_model: corrupt JSON yields [] (best-effort)."""
+        import tempfile, os
+        with tempfile.TemporaryDirectory() as d:
+            bad = os.path.join(d, "model.json")
+            with open(bad, "w") as f:
+                f.write("not json{{")
+            result = app_module._load_zones_summary_from_model(bad)
+        self.assertEqual(result, [])
+
+    # ------------------------------------------------------------------ chooser
+    def test_chooser_prefers_model_over_des_inputs(self):
+        """_pick_load_zones_summary: model present → uses model (non-null hints)."""
+        import tempfile, os
+        with tempfile.TemporaryDirectory() as d:
+            model_path = os.path.join(d, "model.json")
+            des_path = os.path.join(d, "des.json.gz")
+            self._make_model_json(model_path, [
+                {"id": 1, "name": "LZ1", "detected_location": {"x": 1.0, "y": 2.0, "z": 3.0}}
+            ])
+            self._make_des_inputs_gz(des_path, [
+                {"id": 1, "name": "LZ1"}  # no location
+            ])
+            result = app_module._pick_load_zones_summary(model_path, des_path)
+
+        self.assertEqual(len(result), 1)
+        self.assertIsNotNone(result[0]["hint"], "chooser must prefer model (non-null hint)")
+        self.assertEqual(result[0]["hint"]["x"], 1.0)
+
+    def test_chooser_falls_back_to_des_inputs_when_no_model(self):
+        """_pick_load_zones_summary: model absent → uses des_inputs (hint null)."""
+        import tempfile, os
+        with tempfile.TemporaryDirectory() as d:
+            des_path = os.path.join(d, "des.json.gz")
+            self._make_des_inputs_gz(des_path, [
+                {"id": 1, "name": "LZ1"}
+            ])
+            result = app_module._pick_load_zones_summary(None, des_path)
+
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]["id"], 1)
+        self.assertIsNone(result[0]["hint"])
+
+    def test_chooser_no_artifacts_returns_empty(self):
+        """_pick_load_zones_summary: both absent → []."""
+        result = app_module._pick_load_zones_summary(None, None)
+        self.assertEqual(result, [])
+
+
 if __name__ == "__main__":
     unittest.main()
