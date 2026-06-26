@@ -4110,6 +4110,8 @@ def create_des_inputs(
         machine_templates: Machine templates loaded from JSON file
         telemetry_data: Optional telemetry data for actual trip analysis
         coordinates_in_meters: Whether telemetry coordinates are in meters
+        material: Internal material name (e.g. "copper_ore"); must match an entry in materials.json
+        density: Material loose density in kg/m³; resolved from materials.json when None
 
     Returns:
         DES Inputs dictionary

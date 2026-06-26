@@ -94,7 +94,9 @@ class TestDesInputsCoherence(unittest.TestCase):
             material="copper_ore", density=1600.0,
         )
         catalog = des["material_properties"]
-        self.assertEqual(list(catalog.keys()), ["copper_ore_1600"])
+        # Order-independent assertions (dict ordering is implementation detail)
+        self.assertEqual(len(catalog), 1)
+        self.assertIn("copper_ore_1600", catalog)
         self.assertNotIn("Waste_1800", catalog)
 
     def test_load_zone_refs_resolve_to_catalog_key(self):
@@ -109,6 +111,43 @@ class TestDesInputsCoherence(unittest.TestCase):
         for ref in refs:
             self.assertIn(ref, catalog_keys)
 
+    def test_schedule_item_material_coherence(self):
+        """Every emitted schedule item's material string and density must
+        match the catalog entry for the chosen material.
+
+        Path: des["operations"]["material_schedules"]["all_material_schedule"][0]["data"]
+        Items are dicts with string-typed "material" (not a list like load-zone refs)
+        plus "num_of_hauler" / "hauler_group_id" keys (distinguishes them from catalog
+        entries which have an "id" key and no "num_of_hauler").
+        """
+        des = sg.create_des_inputs(
+            self._minimal_model(), machines={}, site_name="S",
+            material="copper_ore", density=1600.0,
+        )
+        catalog = des["material_properties"]
+        catalog_entry = catalog["copper_ore_1600"]
+
+        items = _collect_schedule_items(des)
+        # Sanity: minimal model (1 LZ + 1 DZ) must produce at least one schedule item
+        self.assertTrue(items, "expected at least one material schedule item; got none")
+
+        for item in items:
+            # material string must be the internal name, not a display name
+            self.assertEqual(
+                item["material"], "copper_ore",
+                f"schedule item material should be 'copper_ore', got {item['material']!r}",
+            )
+            # density must equal the explicit argument
+            self.assertEqual(
+                item["density"], 1600.0,
+                f"schedule item density should be 1600.0, got {item['density']}",
+            )
+            # density must be consistent with the catalog entry
+            self.assertEqual(
+                item["density"], catalog_entry["density"],
+                "schedule item density must match catalog entry density",
+            )
+
 
 def _collect_zone_material_refs(des):
     """Walk des_inputs for load-zone 'material' ref lists."""
@@ -119,6 +158,35 @@ def _collect_zone_material_refs(des):
                 found.extend(o["material"])
             for v in o.values():
                 walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+    walk(des)
+    return found
+
+
+def _collect_schedule_items(des):
+    """Walk des_inputs for material-SCHEDULE items.
+
+    Schedule items are dicts with ALL of:
+      - "material" as a plain string (not a list like load-zone refs)
+      - "num_of_hauler" key  (present on schedule data rows, absent on catalog entries)
+      - "hauler_group_id" key
+
+    Path: des["operations"]["material_schedules"]["all_material_schedule"][*]["data"][*]
+    """
+    found = []
+    def walk(o):
+        if isinstance(o, dict):
+            if (
+                isinstance(o.get("material"), str)
+                and "num_of_hauler" in o
+                and "hauler_group_id" in o
+            ):
+                found.append(o)
+            else:
+                for v in o.values():
+                    walk(v)
         elif isinstance(o, list):
             for v in o:
                 walk(v)
