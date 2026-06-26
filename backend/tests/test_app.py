@@ -567,7 +567,7 @@ class TestLoadZonesSummaryHelpers(unittest.TestCase):
                  "detected_location": {"x": 100.0, "y": 200.0, "z": 300.0}},
                 {"id": 2, "name": "Load zone 2"},  # no detected_location
             ])
-            result = app_module._load_zones_summary_from_model(model_path)
+            result = jobs_module.load_zones_summary_from_model(model_path)
 
         self.assertEqual(len(result), 2)
         self.assertEqual(result[0]["id"], 1)
@@ -578,23 +578,23 @@ class TestLoadZonesSummaryHelpers(unittest.TestCase):
         self.assertIsNone(result[1]["hint"], "hint must be None when detected_location absent")
 
     def test_model_helper_missing_file_returns_empty(self):
-        """_load_zones_summary_from_model: missing path yields []."""
-        result = app_module._load_zones_summary_from_model("/nonexistent/model.json")
+        """load_zones_summary_from_model: missing path yields []."""
+        result = jobs_module.load_zones_summary_from_model("/nonexistent/model.json")
         self.assertEqual(result, [])
 
     def test_model_helper_corrupt_file_returns_empty(self):
-        """_load_zones_summary_from_model: corrupt JSON yields [] (best-effort)."""
+        """load_zones_summary_from_model: corrupt JSON yields [] (best-effort)."""
         import tempfile, os
         with tempfile.TemporaryDirectory() as d:
             bad = os.path.join(d, "model.json")
             with open(bad, "w") as f:
                 f.write("not json{{")
-            result = app_module._load_zones_summary_from_model(bad)
+            result = jobs_module.load_zones_summary_from_model(bad)
         self.assertEqual(result, [])
 
     # ------------------------------------------------------------------ chooser
     def test_chooser_prefers_model_over_des_inputs(self):
-        """_pick_load_zones_summary: model present → uses model (non-null hints)."""
+        """pick_load_zones_summary: model present → uses model (non-null hints)."""
         import tempfile, os
         with tempfile.TemporaryDirectory() as d:
             model_path = os.path.join(d, "model.json")
@@ -605,30 +605,125 @@ class TestLoadZonesSummaryHelpers(unittest.TestCase):
             self._make_des_inputs_gz(des_path, [
                 {"id": 1, "name": "LZ1"}  # no location
             ])
-            result = app_module._pick_load_zones_summary(model_path, des_path)
+            result = jobs_module.pick_load_zones_summary(model_path, des_path)
 
         self.assertEqual(len(result), 1)
         self.assertIsNotNone(result[0]["hint"], "chooser must prefer model (non-null hint)")
         self.assertEqual(result[0]["hint"]["x"], 1.0)
 
     def test_chooser_falls_back_to_des_inputs_when_no_model(self):
-        """_pick_load_zones_summary: model absent → uses des_inputs (hint null)."""
+        """pick_load_zones_summary: model absent → uses des_inputs (hint null)."""
         import tempfile, os
         with tempfile.TemporaryDirectory() as d:
             des_path = os.path.join(d, "des.json.gz")
             self._make_des_inputs_gz(des_path, [
                 {"id": 1, "name": "LZ1"}
             ])
-            result = app_module._pick_load_zones_summary(None, des_path)
+            result = jobs_module.pick_load_zones_summary(None, des_path)
 
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0]["id"], 1)
         self.assertIsNone(result[0]["hint"])
 
     def test_chooser_no_artifacts_returns_empty(self):
-        """_pick_load_zones_summary: both absent → []."""
-        result = app_module._pick_load_zones_summary(None, None)
+        """pick_load_zones_summary: both absent → []."""
+        result = jobs_module.pick_load_zones_summary(None, None)
         self.assertEqual(result, [])
+
+
+class TestNotCompletedMessages(unittest.TestCase):
+    """I-1: the not-completed message differs between export and import flows.
+
+    Export → "Export not completed"
+    Import → "Import/export not completed"
+    """
+
+    def setUp(self):
+        jobs_module.export_status.clear()
+        jobs_module.import_status.clear()
+
+    def tearDown(self):
+        jobs_module.export_status.clear()
+        jobs_module.import_status.clear()
+
+    def test_export_files_not_completed_returns_export_message(self):
+        """GET /api/exports/{site}/files/model when status=processing → 400 'Export not completed'."""
+        from litestar.testing import TestClient
+
+        site = "TestExportSite"
+        jobs_module.set_export_status(site, "processing", 0, "")
+
+        with TestClient(app=app_module.app) as client:
+            resp = client.get(f"/api/exports/{site}/files/model")
+
+        self.assertEqual(resp.status_code, 400, resp.text)
+        self.assertEqual(resp.json().get("error"), "Export not completed")
+
+    def test_import_files_not_completed_returns_import_message(self):
+        """GET /api/imports/{name}/files/model when status=processing → 400 'Import/export not completed'."""
+        from litestar.testing import TestClient
+
+        name = "TestImportSite"
+        jobs_module.set_import_status(name, "processing", 0, "")
+
+        with TestClient(app=app_module.app) as client:
+            resp = client.get(f"/api/imports/{name}/files/model")
+
+        self.assertEqual(resp.status_code, 400, resp.text)
+        self.assertEqual(resp.json().get("error"), "Import/export not completed")
+
+
+class TestImportLocation202(unittest.TestCase):
+    """M4: POST /api/imports returning 202 must include Location: /api/imports/{sse_key}."""
+
+    def test_import_202_includes_location_header(self):
+        """A successful import POST (export=true) must return Location pointing to the SSE key."""
+        from litestar.testing import TestClient
+        import io as _io
+        import zipfile as _zip
+
+        buf = _io.BytesIO()
+        with _zip.ZipFile(buf, "w") as zf:
+            zf.writestr("f0.dat", b"x")
+        buf.seek(0)
+
+        captured = {}
+
+        def fake_thread(target=None, args=(), **kwargs):
+            captured["output_base_name"] = args[4]
+
+            class _T:
+                daemon = True
+
+                def start(self):
+                    pass
+
+            return _T()
+
+        with mock.patch.object(imports_module, "parse_gateway_files",
+                               return_value={"ok": True}), \
+                mock.patch.object(imports_module, "process_parser_output",
+                                  return_value=[{"a": 1}]), \
+                mock.patch.object(imports_module.threading, "Thread",
+                                  side_effect=fake_thread), \
+                mock.patch.object(imports_module.os.path, "exists",
+                                  return_value=True):
+            with TestClient(app=app_module.app) as client:
+                resp = client.post(
+                    "/api/imports",
+                    data={"export": "true"},
+                    files={"files": ("data.zip", buf, "application/zip")},
+                )
+
+        self.assertEqual(resp.status_code, 202, resp.text)
+        # sse_key = output_base_name when not overridden, which falls back to
+        # site_name ("DefaultSite") since no output_base_name was provided.
+        site_name = "DefaultSite"
+        expected_location = f"/api/imports/{site_name}"
+        self.assertEqual(
+            resp.headers.get("Location"), expected_location,
+            f"202 response must include Location: {expected_location}",
+        )
 
 
 if __name__ == "__main__":

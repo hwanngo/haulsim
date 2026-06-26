@@ -15,9 +15,8 @@ import os
 import shutil
 import tempfile
 import threading
-import time
 import zipfile
-from typing import Annotated, Any, Dict, List, Optional
+from typing import Annotated, Any, Dict, List
 
 from litestar import Controller, Request, Response, get, post
 from litestar.enums import MediaType
@@ -534,4 +533,4 @@ class ImportController(Controller):
         file_type: Annotated[str, Parameter()],
     ) -> Response:
         """Download exported file from import."""
-        return serve_job_file(get_import_status(site_name), file_type, _IMPORT_FILE_TYPES)
+        return serve_job_file(get_import_status(site_name), file_type, _IMPORT_FILE_TYPES, not_completed_msg="Import/export not completed")

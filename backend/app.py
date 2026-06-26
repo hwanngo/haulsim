@@ -19,19 +19,9 @@ _webapp_root = os.path.dirname(_backend_dir)
 if _webapp_root not in sys.path:
     sys.path.insert(0, _webapp_root)
 
-from backend.api.jobs import (
-    load_zones_summary_from_des_inputs,
-    load_zones_summary_from_model,
-    pick_load_zones_summary,
-)
 from backend.api.exports import ExportController
 from backend.api.imports import ImportController
 from backend.api.system import SystemController
-
-# Backward-compatibility aliases for names the test suite references with underscores
-_load_zones_summary_from_des_inputs = load_zones_summary_from_des_inputs
-_load_zones_summary_from_model = load_zones_summary_from_model
-_pick_load_zones_summary = pick_load_zones_summary
 
 # Restrict CORS to the known frontend origin(s) (M1). Override with CORS_ORIGINS
 # (comma-separated) for other dev setups; defaults to the React dev server.

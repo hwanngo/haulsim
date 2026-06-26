@@ -421,14 +421,14 @@ def sse_response(event_type: str, site_name: str) -> ServerSentEvent:
     return ServerSentEvent(event_stream())
 
 
-def serve_job_file(status: dict, file_type: str, valid_types: list) -> Response:
+def serve_job_file(status: dict, file_type: str, valid_types: list, not_completed_msg: str = "Export not completed") -> Response:
     """Shared download handler for export/import artifacts. Validates the file type,
     that the job completed, and that the file exists, then serves + deletes it.
     Returns json_error(...) on any failure (same statuses/messages as before)."""
     if file_type not in valid_types:
         return json_error({"error": f"Invalid file type. Must be one of: {valid_types}"}, 400)
     if status.get("status") != "completed":
-        return json_error({"error": "Export not completed"}, 400)
+        return json_error({"error": not_completed_msg}, 400)
     filename = status.get("files", {}).get(file_type)
     if not filename:
         return json_error({"error": f"File {file_type} not found"}, 404)
