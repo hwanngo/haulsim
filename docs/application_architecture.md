@@ -702,7 +702,14 @@ Known open items, with why each is deferred:
    `xfail`) documents this and will turn the suite red (forcing a fix) once resolved.
 2. **Per-truck tonnage** — use each truck's `payload_tonnes` for exact per-model
    tonnage (density-only today).
-3. **Per-load-zone material** — multiple materials per site (single site-wide today).
+3. **Per-load-zone material** — _delivered in Stream G._ Each detected load zone can
+   carry its own operator-assigned material via an optional `zone_materials` map
+   ({load_zone_id: material_name}), producing a multi-entry `material_properties`
+   catalog with coherent per-zone references (ids stable by sorted material name —
+   closes B-acc-2). No map → byte-identical to the single-material output. Operators
+   assign per zone in the export UI, sourced from the last export's detected zones
+   (surfaced via the export-complete event; refine-and-re-export). Unknown material
+   value → 400; an unmatched/stale zone id → warning + site default.
 4. **Real-capture correctness validation** — beyond the structural smoke test,
    validate the output numbers against known-good HaulSim results (needs ground truth).
 5. **Frontend polish** — _delivered in Stream F._ Numeric-input empty-state UX
