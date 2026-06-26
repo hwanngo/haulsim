@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "description": "Bulk material properties for haulage and loading calculations. Densities let payload %, tonnes, and loader bucket m3 reconcile; swell (bulking) converts in-situ bank volume to loose hauled volume; fill factor is the typical loader-bucket fill for the material. Reference data — provided for realistic tonnage/volume work; the current PoC pipeline tracks payload as a percentage/tonnage and does not yet consume density directly.",
+  "description": "Bulk material properties for haulage and loading calculations. Densities let payload %, tonnes, and loader bucket m3 reconcile; swell (bulking) converts in-situ bank volume to loose hauled volume; fill factor is the typical loader-bucket fill for the material. The pipeline now consumes loose density: the selected material's loose_density_tpm3 is converted to kg/m3 and written to the des_inputs.json material catalog and schedule (default copper_ore, selectable via the export config 'material' field). Swell and fill factor remain reference-only for now; payload is still tracked as a percentage/tonnage (per-truck payload_tonnes tonnage is a future step).",
   "units": {
     "bank_density_tpm3": "in-situ (bank) density, tonnes per cubic metre",
     "loose_density_tpm3": "loose (broken/hauled) density, tonnes per cubic metre",

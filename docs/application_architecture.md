@@ -82,7 +82,8 @@ The application follows a **client-server architecture** with clear separation o
 ## 2. Project Structure
 
 ```
-webapp/
+<repo root>/                    # backend/ and frontend/ live at the repository root
+                                # (there is no webapp/ wrapper directory)
 ├── backend/                    # Litestar REST API and processing logic
 │   ├── app.py                  # Main Litestar application and API endpoints
 │   ├── core/                   # Core AMT processing modules
@@ -571,8 +572,10 @@ All configuration is managed through `.env` file in `backend/` directory:
 - `REFERENCE_DATA_PATH`: Path to reference_data directory (default: ../reference_data).
   Holds researched, citable reference data: `machines.json` (CAT machine specs,
   matched to telemetry `TypeName` to enrich model haulers), `materials.json` (material
-  densities/swell/fill factors) and `haul_road_design.json` (haul-road design norms that
-  ground the generated DES settings).
+  densities/swell/fill factors — the loose density now feeds the `des_inputs.json`
+  material catalog and schedule, converted to kg/m³; swell/fill factor remain reference
+  only) and `haul_road_design.json` (haul-road design norms that ground the generated
+  DES settings).
 
 ### 8.2 Configuration File
 
@@ -639,10 +642,15 @@ Potential areas for future development:
 
 Code-specific follow-ups for this proof of concept:
 
-1. **Activate the reference data**: use each truck's `payload_tonnes` (and the site's
-   material density from `reference_data/materials.json`) in the tonnage conversion,
-   replacing the single `DEFAULT_PAYLOAD_CAPACITY` constant, so per-model and
-   per-material tonnage is exact.
+1. **Activate the reference data** — _material density: done_. The simulation
+   exporter now loads `reference_data/materials.json` and writes per-material loose
+   density (kg/m³) into the `des_inputs.json` material catalog, schedule items, and
+   load-zone references as one coherent material (default `copper_ore`, selectable
+   via the export config's `material` field, validated with HTTP 400 on an unknown
+   material). This replaced the hardcoded `DEFAULT_MATERIAL_DENSITY` constant (which
+   remains only as a fallback). _Still open:_ use each truck's `payload_tonnes` to
+   make per-model **tonnage** exact (density-only today), and per-load-zone material
+   selection (single site-wide material for now).
 2. **Richer routing**: support multiple dump zones per site so the generator forms
    several distinct haul routes per load point, instead of one.
 3. **Surface or remove the export path**: the export API has no frontend yet — either
