@@ -159,6 +159,49 @@ Full suite must stay green.
 4. **Keep the fallback constant** — retain `DEFAULT_MATERIAL_DENSITY = 1960.19` as
    the documented fallback; cover the missing-field path (test #6). Do not delete it.
 
+## Revision 2 — material-catalog coherence (SUPERSEDES display_name; APPROVED)
+
+Investigation during planning found a 3-part material referential web in
+`des_inputs.json`, already internally inconsistent today:
+
+- **Catalog** `material_properties` (`simulation_generator.py:4594`):
+  `{"Ore_1700": {id:1, material:"Ore", density:1700}, "Waste_1800": {...}}` —
+  keyed `"<name>_<density>"`. `Waste_1800` is referenced by **nothing** (dead).
+- **Load-zone refs** (`:4036`): `"material": ["Ore_1700"]` → the catalog **key**.
+  Dump zones carry **no** material field.
+- **Schedule items** (`:2520/2631/3968`): `material:"Ore"`, `density:1960.19` —
+  uses the **name** and a density that disagrees with the catalog (1700).
+
+**Ruling: (Y) full coherence — catalog is the single source of truth.** And this
+**reverses the display_name decision**: use the internal `name` (`"copper_ore"`),
+not `display_name`, everywhere a value participates in a join, because the existing
+invariant is *key prefix == material name* and `"Copper ore"` (space) would break
+key parsing and the join when HaulSim semantics are unknown.
+
+Final output shape for the default (single) material:
+
+```
+material_properties: { "copper_ore_1600": { "id":1, "material":"copper_ore", "density":1600.0 } }
+load_zone.material:  ["copper_ore_1600"]          # every load zone → the one key
+schedule item:       { "material":"copper_ore", "density":1600.0, ... }
+```
+
+- Key helper: `material_catalog_key(name, density) -> f"{name}_{int(density)}"`.
+- `build_material_properties(name, density) -> {key: {id:1, material:name, density:density}}`.
+- Emit **only** the chosen material's single entry; drop hardcoded `Waste_1800`;
+  repoint all load-zone refs at the single key. No `display_name` in output.
+
+**Stability allow-list widens** to ALL material-referential fields: catalog
+keys+entries, load-zone `material` refs, schedule `material`/`density`. Everything
+else in `des_inputs.json` stays byte-stable.
+
+**Added tests (supersede the display_name-fallback test, which is dropped):**
+- *Referential integrity:* every load-zone `material` ref resolves to an existing
+  `material_properties` key; every schedule item's `material` equals its catalog
+  entry's `material`; densities agree across schedule and catalog.
+- *Catalog cardinality:* one chosen material → exactly one catalog entry, no orphan
+  `Waste`, no dangling zone refs.
+
 ## Definition of done
 
 `materials.json` loaded via a typed accessor; `DEFAULT_MATERIAL_DENSITY` replaced
