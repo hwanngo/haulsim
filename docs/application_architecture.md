@@ -397,6 +397,19 @@ Status: completed → Files available for download
 - Health check endpoint
 - Response: `{status: "ok"}`
 
+### 5.5 Reference & Observability
+
+**GET `/api/materials`**
+- Lists the materials from `reference_data/materials.json` (single source of truth
+  via the same loader the export uses) for the export UI's material selector
+- Response: `{materials: [{name, display_name}]}`
+
+**GET `/api/metrics`**
+- Read-only in-process counters/timers (import count, export count, export failures,
+  export duration, records processed). Structured JSON logs go to stderr (never into
+  the generated artifacts)
+- Response: `{import_count, export_count, export_failures, export_duration_last, records_processed, ...}`
+
 ## 6. Business Rules and Validations
 
 ### 6.1 Import Validations
@@ -638,25 +651,53 @@ Potential areas for future development:
 7. **User Authentication**: Role-based access control
 8. **Audit Logging**: Track all import/export operations
 
-### Concrete next steps (current codebase)
+### Hardening status (current codebase)
 
-Code-specific follow-ups for this proof of concept:
+The five concrete next steps below were implemented and audited (sequence
+A → D → B → C → E). Each shipped with tests; the backend suite is green
+(138 passing + 1 intentional `xfail`, see the deferred backlog).
 
-1. **Activate the reference data** — _material density: done_. The simulation
-   exporter now loads `reference_data/materials.json` and writes per-material loose
-   density (kg/m³) into the `des_inputs.json` material catalog, schedule items, and
+1. **Reference data activated (A)** — `reference_data/materials.json` loose density
+   (kg/m³) now feeds the `des_inputs.json` material catalog, schedule items, and
    load-zone references as one coherent material (default `copper_ore`, selectable
    via the export config's `material` field, validated with HTTP 400 on an unknown
-   material). This replaced the hardcoded `DEFAULT_MATERIAL_DENSITY` constant (which
-   remains only as a fallback). _Still open:_ use each truck's `payload_tonnes` to
-   make per-model **tonnage** exact (density-only today), and per-load-zone material
-   selection (single site-wide material for now).
-2. **Richer routing**: support multiple dump zones per site so the generator forms
-   several distinct haul routes per load point, instead of one.
-3. **Surface or remove the export path**: the export API has no frontend yet — either
-   build a small export screen or drop the endpoint so the surface matches reality.
-4. **Code cleanup**: remove confirmed dead modules (`core/routes.py`, `core/tile.py`
-   have no importers) and continue decomposing the large `scripts/simulation_generator.py`.
-5. **Production hardening**: authentication/authorization, durable and scalable job
-   state (replace the in-memory status), validation against real `GWMReader` captures,
-   and observability/metrics.
+   material). Replaced the hardcoded `DEFAULT_MATERIAL_DENSITY` (retained as fallback).
+2. **`simulation_generator.py` decomposed (D)** — split into the `scripts/simgen/`
+   package (geometry, loaders, db, zones, roads, routes, specs, operations, model,
+   des) behind a re-export facade; dead `core/routes.py` / `core/tile.py` removed.
+   The export pipeline was also made deterministic (ordered DB query + sorted set
+   iteration), guarded by a strict byte-identical golden test.
+3. **Observed-trip-coherent routing (B)** — routes are now restricted to (load,dump)
+   pairs with real observed haulage (previously every geometric pair, ~24/25
+   fabricated). DES hauler-group numbering fixed to match the hauler `id` basis.
+4. **Export UI (C)** — a database-export screen (site picker, material selector,
+   config, live SSE progress, downloads) on the existing export API plus a new
+   `GET /api/materials`, conforming to the CAT design system.
+5. **Production hardening (E)** — durable DuckDB-backed job state (survives restart,
+   with startup reconciliation of orphaned jobs), structured JSON logging + a
+   `GET /api/metrics` endpoint, backend input validation (numeric bounds + material
+   null-guard) as fail-fast 400s, and an import-path structural smoke test on the
+   sample captures. (Authentication/RBAC excluded by request.)
+
+### Deferred backlog (forward-looking)
+
+Known open items, with why each is deferred:
+
+1. **Material-schedule collapse — needs HaulSim modeling ground truth (headline
+   open decision).** When one hauler observably services several (load,dump) pairs,
+   the material schedule currently keeps only one of them (a capacity-1 cap silently
+   drops the rest, e.g. 16 observed route pairs → 1 schedule pair on BhpSpence). The
+   correct representation — per-route entries (`num_of_hauler` each) vs one hauler
+   group with `multiple_routes=true` spanning routes — requires the HaulSim modeling
+   answer; a naive fix would instantiate phantom trucks and inflate the simulated
+   fleet. A test (`tests/test_routing.py::TestRouteScheduleCoherence`, marked
+   `xfail`) documents this and will turn the suite red (forcing a fix) once resolved.
+2. **Per-truck tonnage** — use each truck's `payload_tonnes` for exact per-model
+   tonnage (density-only today).
+3. **Per-load-zone material** — multiple materials per site (single site-wide today).
+4. **Real-capture correctness validation** — beyond the structural smoke test,
+   validate the output numbers against known-good HaulSim results (needs ground truth).
+5. **Frontend polish & platform** — numeric-input UX, a shared `ExportToggle`
+   component, a frontend unit-test stack (Vitest + RTL); plus authentication/RBAC,
+   audit logging, batch/parallel processing, and WebSocket status updates (the §11
+   aspirational items).
