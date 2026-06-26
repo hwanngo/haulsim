@@ -338,9 +338,9 @@ def create_model(
     # Compute observed load/dump pairs from telemetry (None = geometric/all-pairs mode)
     if telemetry_data:
         trips = analyze_hauler_trips_from_telemetry(telemetry_data, load_zones, dump_zones, coordinates_in_meters)
-        observed_pairs_candidate = {(t["load_zone_id"], t["dump_zone_id"]) for ts in trips.values() for t in ts}
-        # Fall back to geometric mode if no trips were detected (avoids empty route list)
-        observed_pairs = observed_pairs_candidate if observed_pairs_candidate else None
+        observed_pairs = {(t["load_zone_id"], t["dump_zone_id"]) for ts in trips.values() for t in ts}
+        if not observed_pairs:
+            print("    Warning: telemetry present but no hauler trips detected — emitting zero observed-trip routes")
     else:
         observed_pairs = None
 
@@ -350,9 +350,11 @@ def create_model(
 
     # Discrepancy summary
     if observed_pairs is not None:
-        all_zone_ids = {lz["id"] for lz in load_zones} | {dz["id"] for dz in dump_zones}
-        zones_in_pairs = {z for pair in observed_pairs for z in pair}
-        zero_trip_zone_count = len(all_zone_ids - zones_in_pairs)
+        observed_lz_ids = {p[0] for p in observed_pairs}
+        observed_dz_ids = {p[1] for p in observed_pairs}
+        zero_trip_lz = sum(1 for lz in load_zones if lz["id"] not in observed_lz_ids)
+        zero_trip_dz = sum(1 for dz in dump_zones if dz["id"] not in observed_dz_ids)
+        zero_trip_zone_count = zero_trip_lz + zero_trip_dz
     else:
         zero_trip_zone_count = 0
     print(f"    Routes: {len(load_zones)} load x {len(dump_zones)} dump zones, {len(observed_pairs) if observed_pairs is not None else 'N/A'} observed pairs, {len(routes)} routes emitted, {zero_trip_zone_count} zero-trip zones")

@@ -445,16 +445,19 @@ class TestNoDanglingRouteRefs(unittest.TestCase):
         valid_route_ids = {r["id"] for r in m.get("routes", [])}
 
         haulers = docs["des_inputs"].get("haulers", [])
+        checked = 0
         for hauler in haulers:
             ic = hauler.get("initial_conditions", {})
             route_id = ic.get("route_id")
             if route_id is not None:
+                checked += 1
                 self.assertIn(
                     route_id,
                     valid_route_ids,
                     f"Hauler {hauler.get('name')} references route_id={route_id} "
                     f"which is not in model routes {sorted(valid_route_ids)}",
                 )
+        self.assertGreater(checked, 0, "No haulers with route_id found — test would be vacuous")
 
 
 if __name__ == "__main__":
