@@ -705,9 +705,17 @@ Known open items, with why each is deferred:
 3. **Per-load-zone material** — multiple materials per site (single site-wide today).
 4. **Real-capture correctness validation** — beyond the structural smoke test,
    validate the output numbers against known-good HaulSim results (needs ground truth).
-5. **Frontend polish** — numeric-input empty-state UX, a shared `ExportToggle`
-   component (currently duplicated between Import and Export panels), and a frontend
-   unit-test stack (Vitest + React Testing Library; the project has none today).
+5. **Frontend polish** — _delivered in Stream F._ Numeric-input empty-state UX
+   (clearable draft string + default-on-empty-blur, no stale value), a shared
+   `ExportToggle` component (de-duplicated from the Import and Export panels), and a
+   frontend unit-test stack (Vitest + React Testing Library, 7 tests). The backend
+   also now rejects boolean values for numeric export params with a 400 before the
+   job starts (`isinstance(True, int)` is `True` in Python).
+6. **Deprecated `grid_size` / `min_density` config params** — these legacy
+   road-detection knobs are not exposed in the frontend `ExportConfig` and are not
+   covered by the export-config validation guard. The open question is whether to
+   **remove them** (they are superseded) or **validate them if retained**; decide in a
+   future config-cleanup pass, not piecemeal.
 
 Longer-horizon, platform-level directions (auth/RBAC, audit logging, batch/parallel
 processing, WebSocket status, additional export formats, richer analytics) live in
