@@ -2,7 +2,7 @@
 Route creation and zone setting updates — extracted from simulation_generator.py (behavior-preserving).
 """
 from collections import deque
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 from backend.scripts.simgen.constants import *  # noqa: F401, F403
 
@@ -18,6 +18,7 @@ def create_routes(
     dump_zones: List[Dict],
     roads: List[Dict],
     nodes: List[Dict],
+    observed_pairs: Optional[Set[Tuple[int, int]]] = None,
 ) -> List[Dict]:
     """
     Create routes connecting load zones to dump zones.
@@ -121,6 +122,9 @@ def create_routes(
 
         for dz in dump_zones:
             dz_id = dz["id"]
+            # Skip pairs not observed in telemetry (when observed_pairs filter is active)
+            if observed_pairs is not None and (lz_id, dz_id) not in observed_pairs:
+                continue
             dz_name = dz.get("name", f"Dump zone {dz_id}")
             dz_settings = dz.get("settings", {})
             dz_inroad_ids = dz_settings.get("inroad_ids", [])

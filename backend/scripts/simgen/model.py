@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from backend.scripts.simgen.constants import *  # noqa: F401, F403
 from backend.scripts.simgen.roads import find_connected_components
 from backend.scripts.simgen.routes import create_routes, update_zone_settings_for_routes
-from backend.scripts.simgen.operations import create_operations_structure, build_machine_id_to_hauler_group
+from backend.scripts.simgen.operations import create_operations_structure, build_machine_id_to_hauler_group, analyze_hauler_trips_from_telemetry
 
 __all__ = [
     "find_center_nodes_for_haulers",
@@ -335,9 +335,27 @@ def create_model(
             machine_list_loaders.append(default_loader)
             default_loader_machine_list_id = default_loader.get("id", 1)
 
+    # Compute observed load/dump pairs from telemetry (None = geometric/all-pairs mode)
+    if telemetry_data:
+        trips = analyze_hauler_trips_from_telemetry(telemetry_data, load_zones, dump_zones, coordinates_in_meters)
+        observed_pairs_candidate = {(t["load_zone_id"], t["dump_zone_id"]) for ts in trips.values() for t in ts}
+        # Fall back to geometric mode if no trips were detected (avoids empty route list)
+        observed_pairs = observed_pairs_candidate if observed_pairs_candidate else None
+    else:
+        observed_pairs = None
+
     # Create routes and update zone settings to ensure connectivity
-    routes = create_routes(load_zones, dump_zones, roads, nodes)
+    routes = create_routes(load_zones, dump_zones, roads, nodes, observed_pairs=observed_pairs)
     update_zone_settings_for_routes(routes, load_zones, dump_zones, roads)
+
+    # Discrepancy summary
+    if observed_pairs is not None:
+        all_zone_ids = {lz["id"] for lz in load_zones} | {dz["id"] for dz in dump_zones}
+        zones_in_pairs = {z for pair in observed_pairs for z in pair}
+        zero_trip_zone_count = len(all_zone_ids - zones_in_pairs)
+    else:
+        zero_trip_zone_count = 0
+    print(f"    Routes: {len(load_zones)} load x {len(dump_zones)} dump zones, {len(observed_pairs) if observed_pairs is not None else 'N/A'} observed pairs, {len(routes)} routes emitted, {zero_trip_zone_count} zero-trip zones")
 
     model = {
         "version": version,

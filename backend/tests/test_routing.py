@@ -279,5 +279,183 @@ class TestBAcc1SemanticNumbering(unittest.TestCase):
                          "Dump_B trips from machine 30 must have hauler_group_id=3 (DES hauler id for 30)")
 
 
+# ---------------------------------------------------------------------------
+# Task-3 fixtures: minimal 2×2 routable network
+# ---------------------------------------------------------------------------
+# Topology: LZ1 --road1--> hub(node3) --road2--> DZ1
+#                                   \--road3--> DZ2
+#           LZ2 --road4--> hub(node3)
+# Return path: DZ1 --road5--> hub(node6) --road6--> LZ1
+#              DZ2 --road7--> hub(node6) --road8--> LZ2
+#
+# All 4 load×dump pairs are routable via the shared hub nodes.
+#
+# Node layout:
+#  1: LZ1 out-node  2: LZ2 out-node  3: haul hub
+#  4: DZ1 in-node   5: DZ2 in-node
+#  6: return hub    7: LZ1 in-node   8: LZ2 in-node
+#  9: DZ1 out-node  10: DZ2 out-node
+
+NODES2 = [{"id": i} for i in range(1, 11)]
+
+ROADS2 = [
+    {"id": 10, "nodes": [1, 3]},   # LZ1 out -> haul hub
+    {"id": 11, "nodes": [2, 3]},   # LZ2 out -> haul hub
+    {"id": 12, "nodes": [3, 4]},   # haul hub -> DZ1 in
+    {"id": 13, "nodes": [3, 5]},   # haul hub -> DZ2 in
+    {"id": 14, "nodes": [9, 6]},   # DZ1 out -> return hub
+    {"id": 15, "nodes": [10, 6]},  # DZ2 out -> return hub
+    {"id": 16, "nodes": [6, 7]},   # return hub -> LZ1 in
+    {"id": 17, "nodes": [6, 8]},   # return hub -> LZ2 in
+]
+
+LZ2 = [
+    {
+        "id": 1,
+        "name": "LoadZone1",
+        "settings": {
+            "outroad_ids": [10],
+            "outnode_ids": [1],
+            "inroad_ids": [16],
+            "innode_ids": [7],
+        },
+    },
+    {
+        "id": 2,
+        "name": "LoadZone2",
+        "settings": {
+            "outroad_ids": [11],
+            "outnode_ids": [2],
+            "inroad_ids": [17],
+            "innode_ids": [8],
+        },
+    },
+]
+
+DZ2 = [
+    {
+        "id": 1,
+        "name": "DumpZone1",
+        "settings": {
+            "inroad_ids": [12],
+            "innode_ids": [4],
+            "outroad_ids": [14],
+            "outnode_ids": [9],
+        },
+    },
+    {
+        "id": 2,
+        "name": "DumpZone2",
+        "settings": {
+            "inroad_ids": [13],
+            "innode_ids": [5],
+            "outroad_ids": [15],
+            "outnode_ids": [10],
+        },
+    },
+]
+
+
+class TestObservedTripRouting(unittest.TestCase):
+    def test_backward_compat_none_yields_geometric(self):
+        """observed_pairs=None -> all 4 lz×dz pairs are generated."""
+        routes = sg.create_routes(LZ2, DZ2, ROADS2, NODES2, observed_pairs=None)
+        self.assertEqual(
+            {(r["load_zone"], r["dump_zone"]) for r in routes},
+            {(1, 1), (1, 2), (2, 1), (2, 2)},
+        )
+
+    def test_restricts_to_observed_pairs(self):
+        """observed_pairs={(1,1),(2,2)} -> exactly those 2 routes emitted."""
+        routes = sg.create_routes(LZ2, DZ2, ROADS2, NODES2, observed_pairs={(1, 1), (2, 2)})
+        self.assertEqual(
+            {(r["load_zone"], r["dump_zone"]) for r in routes},
+            {(1, 1), (2, 2)},
+        )
+
+    def test_multi_dump_from_one_load(self):
+        """One load zone hauling to two dumps -> 2 distinct routes, both with haul."""
+        routes = sg.create_routes(LZ2, DZ2, ROADS2, NODES2, observed_pairs={(1, 1), (1, 2)})
+        from_lz1 = [r for r in routes if r["load_zone"] == 1]
+        self.assertEqual(len(from_lz1), 2)
+        for r in from_lz1:
+            self.assertTrue(r.get("haul"), f"Route {r} has empty haul path")
+
+
+# ---------------------------------------------------------------------------
+# Golden-based coherence and dangling-ref tests
+# ---------------------------------------------------------------------------
+
+try:
+    import importlib.util as _ilu
+    import os as _os
+    _gg_path = _os.path.join(_os.path.dirname(__file__), "golden", "generate_golden.py")
+    _spec = _ilu.spec_from_file_location("generate_golden", _gg_path)
+    _gg = _ilu.module_from_spec(_spec)
+    _spec.loader.exec_module(_gg)
+    _SEED_AVAIL = _gg.seed_available()
+except Exception:
+    _SEED_AVAIL = False
+    _gg = None
+
+
+@unittest.skipUnless(_SEED_AVAIL, "seed absent — skipping golden-based tests")
+class TestRouteScheduleCoherence(unittest.TestCase):
+    """Routes (lz,dz) pair set should equal material-schedule (lz,dz) pair set."""
+
+    def _get_export(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            _gg.export_to(d)
+            return _gg.read_export(d)
+
+    def test_route_pairs_equal_schedule_pairs(self):
+        docs = self._get_export()
+        m = docs["model"]
+        lz_by_id = {z["id"]: z.get("name") for z in m["load_zones"]}
+        dz_by_id = {z["id"]: z.get("name") for z in m["dump_zones"]}
+        route_pairs = {
+            (lz_by_id.get(r["load_zone"]), dz_by_id.get(r["dump_zone"]))
+            for r in m["routes"]
+        }
+        sched = m["operations"]["material_schedules"]["all_material_schedule"][0]["data"]
+        sched_pairs = {(it["load_zone"], it["dump_zone"]) for it in sched}
+        self.assertEqual(
+            route_pairs,
+            sched_pairs,
+            f"Route pairs not equal to schedule pairs.\n"
+            f"  Routes only: {route_pairs - sched_pairs}\n"
+            f"  Schedule only: {sched_pairs - route_pairs}",
+        )
+
+
+@unittest.skipUnless(_SEED_AVAIL, "seed absent — skipping golden-based tests")
+class TestNoDanglingRouteRefs(unittest.TestCase):
+    """Every route_id referenced in hauler initial_conditions must exist in model routes."""
+
+    def _get_export(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            _gg.export_to(d)
+            return _gg.read_export(d)
+
+    def test_no_dangling_hauler_route_refs(self):
+        docs = self._get_export()
+        m = docs["model"]
+        valid_route_ids = {r["id"] for r in m.get("routes", [])}
+
+        haulers = docs["des_inputs"].get("haulers", [])
+        for hauler in haulers:
+            ic = hauler.get("initial_conditions", {})
+            route_id = ic.get("route_id")
+            if route_id is not None:
+                self.assertIn(
+                    route_id,
+                    valid_route_ids,
+                    f"Hauler {hauler.get('name')} references route_id={route_id} "
+                    f"which is not in model routes {sorted(valid_route_ids)}",
+                )
+
+
 if __name__ == "__main__":
     unittest.main()
