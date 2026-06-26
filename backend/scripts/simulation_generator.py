@@ -327,6 +327,7 @@ def process_site(
     export_simulation: bool = True,
     export_routes_excel: bool = False,
     material: str = DEFAULT_MATERIAL,
+    zone_materials: Optional[Dict[int, str]] = None,
 ) -> Dict[str, str]:
     """
     Process site data and generate all output files.
@@ -530,6 +531,13 @@ def process_site(
         )
     print(f"    Total: {len(load_zones)} load zones, {len(dump_zones)} dump zones")
 
+    # Per-zone material resolution (G). With no zone_materials this yields the
+    # single site-wide material and a 1-entry catalog — byte-identical to before.
+    from backend.scripts.simgen.loaders import resolve_zone_material_assignment
+    _zone_res = resolve_zone_material_assignment(load_zones, zone_materials, material, materials)
+    for _w in _zone_res.warnings:
+        print(f"  Warning: {_w}")
+
     # Create model with machine_list from machines.json
     model = create_model(
         nodes, roads, load_zones, dump_zones,
@@ -539,6 +547,7 @@ def process_site(
         coordinates_in_meters=coordinates_in_meters,
         material=material,
         density=material_density,
+        zone_material_map=_zone_res.zone_name_to_md,
     )
 
     # Generate events and DES inputs (only if export_simulation is True)
@@ -608,6 +617,9 @@ def process_site(
             coordinates_in_meters=coordinates_in_meters,
             material=material,
             density=material_density,
+            material_catalog=_zone_res.catalog,
+            zone_id_to_key=_zone_res.zone_id_to_key,
+            zone_material_map=_zone_res.zone_name_to_md,
         )
     else:
         print("  [4/5] Skipping simulation events (export_simulation=False)")

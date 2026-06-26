@@ -36,7 +36,7 @@ def seed_available():
         return False
 
 
-def export_to(out_dir):
+def export_to(out_dir, zone_materials=None):
     """Run the full export for SITE into out_dir. Returns {kind: path}."""
     os.makedirs(out_dir, exist_ok=True)
     conn = sg.get_connection()
@@ -47,7 +47,7 @@ def export_to(out_dir):
     return sg.process_site(
         cursor=cur, site_name=SITE, machines=machines, output_dir=out_dir,
         machine_templates=templates, machines_list=machines_list,
-        output_base_name="golden", **CONFIG)
+        output_base_name="golden", zone_materials=zone_materials, **CONFIG)
 
 
 def read_export(out_dir):

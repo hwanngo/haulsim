@@ -133,5 +133,28 @@ class TestSchedulePerZone(unittest.TestCase):
         self.assertEqual((by_lz["Load zone 2"]["material"], by_lz["Load zone 2"]["density"]), ("iron_ore", 2100.0))
 
 
+class TestProcessSitePerZone(unittest.TestCase):
+    def test_two_zone_materials_produce_multi_catalog(self):
+        import tempfile, json, os as _os
+        import tests.golden.generate_golden as gg
+
+        # Discover the detected load-zone ids from a baseline (no-map) export first,
+        # then assign a distinct material to the second zone and re-export.
+        with tempfile.TemporaryDirectory() as d0:
+            gg.export_to(d0)  # default single-material export
+            base = gg.read_export(d0)
+        lz_ids = sorted(z["id"] for z in base["des_inputs"]["load_zones"])
+        if len(lz_ids) < 2:
+            self.skipTest("baseline site has <2 load zones")
+
+        with tempfile.TemporaryDirectory() as d1:
+            gg.export_to(d1, zone_materials={lz_ids[1]: "iron_ore"})
+            out = gg.read_export(d1)
+        cat = out["des_inputs"]["material_properties"]
+        self.assertIn("iron_ore_2100", cat)
+        lz = {z["id"]: z for z in out["des_inputs"]["load_zones"]}
+        self.assertEqual(lz[lz_ids[1]]["material"], ["iron_ore_2100"])
+
+
 if __name__ == "__main__":
     unittest.main()
