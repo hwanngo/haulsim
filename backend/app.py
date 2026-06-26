@@ -609,6 +609,13 @@ async def export_files(data: Dict[str, Any]) -> Response:
                 material,
             )
         )
+        # Set "processing" SYNCHRONOUSLY before returning 202, so a same-site
+        # re-export overwrites any stale "completed" status from a prior run.
+        # Otherwise the SSE stream's first frame (which yields the current status
+        # on connect) would replay the previous run's "completed" + old files,
+        # and the frontend would render a false completion for the new job.
+        set_export_status(site_name, "processing", 0, "Export queued...")
+
         thread.daemon = True
         thread.start()
 
