@@ -400,7 +400,6 @@ except Exception:
 
 
 @unittest.skipUnless(_SEED_AVAIL, "seed absent — skipping golden-based tests")
-@unittest.skipUnless(_SEED_AVAIL, "seed absent — skipping golden-based tests")
 class TestRoutesMatchObservedHaulage(unittest.TestCase):
     """B's binding GREEN deliverable: emitted routes mirror observed haulage exactly.
 
@@ -441,6 +440,24 @@ class TestRoutesMatchObservedHaulage(unittest.TestCase):
             f"  Fabricated (routes not observed): {route_pairs - observed}\n"
             f"  Under-generated (observed without route): {observed - route_pairs}",
         )
+
+
+@unittest.skipUnless(_SEED_AVAIL, "seed absent — skipping golden-based tests")
+class TestDiscrepancySummary(unittest.TestCase):
+    """Routing must log a discrepancy summary (no silent drop) — proxy-required."""
+
+    def test_summary_logged(self):
+        import io
+        import contextlib
+        import tempfile
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            with tempfile.TemporaryDirectory() as d:
+                _gg.export_to(d)
+        out = buf.getvalue()
+        self.assertIn("observed pairs", out)
+        self.assertIn("routes emitted", out)
+        self.assertIn("zero-trip zones", out)
 
 
 @unittest.skipUnless(_SEED_AVAIL, "seed absent — skipping golden-based tests")
