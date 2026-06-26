@@ -82,11 +82,25 @@ model's `machine_id_to_hauler_group` available to `create_des_inputs` (it is bui
 or recompute deterministically) and pass it into `_create_des_operations` so
 `hauler_group_id` maps to the **semantically-correct** hauler `id`.
 
-> If exposing it on the model dict would change golden output (it's an internal
-> field), prefix it so it's stripped before serialization, or recompute it in
-> `create_des_inputs` from `machines` using the identical rule
-> (`machines.items()` order → group_id). Either way the numbering basis must match
-> the DES hauler `id`. The golden (captured after the fix) locks the result.
+**Threading mechanism (proxy must-fix — option (c), shared helper):** extract ONE
+helper `build_machine_id_to_hauler_group(machines, machines_with_events=...) ->
+Dict[int,int]` (in `simgen/operations.py`) that encodes the hauler→group numbering
+rule, and call it from **both** `create_model` (for its hauler id/group assignment)
+and `create_des_inputs` (to get the matching mapping for `_create_des_operations`).
+One rule, one function, two callers → cannot diverge; zero serialization risk; no
+duplicated derivation (duplication is the very bug class B fixes).
+
+> CRITICAL: the rule is **not** `machines.items()` order alone. `create_model`'s
+> assignment filters by `machines_with_events` AND skips machines whose `model_name`
+> is absent from the machine_list (no spec) — `hauler_id` increments only for
+> machines passing both. The helper must reproduce the FULL rule (ordering **and**
+> both filters) so the mapping matches the entity the DES schedule's
+> `hauler_group_id` should reference (the DES hauler `id`). The implementer must
+> first confirm the exact DES hauler-`id` assignment basis and make the helper (and
+> both callers) agree with it. **Fallback** (only if `create_model`'s assignment is
+> too entangled to cleanly factor): a guarded recompute in `create_des_inputs` that
+> reproduces the full rule — accepted ONLY if acceptance test 3 is extended to the
+> filter axis (below). The golden (captured after the fix) locks the result.
 
 ## Acceptance tests (proxy-mandated — all binding)
 
@@ -98,10 +112,12 @@ or recompute deterministically) and pass it into `_create_des_operations` so
    hauler `initial_conditions.route_id`, zone route settings, and
    `update_zone_settings_for_routes`/`get_path_entry_exit_nodes` consumers — points
    only to a **retained** route (or a documented `None`).
-3. **B-acc-1 semantic correctness:** a fixture where the two numbering bases **would
-   diverge** (observed-trip key order ≠ machines.items() order) asserts
-   `hauler_group_id` now maps to the **correct** hauler `id`. "Refs resolve" is
-   insufficient — that was already accidentally true.
+3. **B-acc-1 semantic correctness (TWO divergence axes):** a fixture asserting
+   `hauler_group_id` maps to the **correct** hauler `id` — not merely resolves —
+   exercising BOTH: (i) observed-trip key order ≠ `machines.items()` order, AND
+   (ii) a machine present in `machines` but **filtered out** (no events / no spec),
+   proving the helper's filter is reproduced, not just its ordering. "Refs resolve"
+   is insufficient — that was already accidentally true.
 4. **Multi-dump fixture:** a constructed input with **≥2 observed dumps from one
    load zone** yields **≥2 distinct routes** from that load zone, each with a
    connected, validated haul + return path.
