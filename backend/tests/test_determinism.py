@@ -44,6 +44,44 @@ class TestExportDeterminism(unittest.TestCase):
 
 
 @unittest.skipUnless(gg.seed_available(), "DuckDB seed / site not available")
+class TestImportPathDeterminism(unittest.TestCase):
+    """The import (provided-telemetry) flow inserts machines from a set; without
+    sorted insertion its hauler id/group_id assignment permutes run-to-run. Exercise
+    that branch by feeding DB telemetry back in as provided telemetry with machines={}."""
+
+    def test_provided_telemetry_export_is_deterministic(self):
+        import simulation_generator as sg
+        conn = sg.get_connection()
+        cur = conn.cursor()
+        machines_db = sg.fetch_machines(cur, gg.SITE)
+        tele = sg.fetch_telemetry_data(cur, machine_ids=list(machines_db.keys()),
+                                       limit=20000, sample_interval=5)
+        tele = list(tele)
+        templates = sg.load_machine_templates()
+        machines_list = sg.load_machines_list()
+        sigs = []
+        with tempfile.TemporaryDirectory() as d:
+            for i in range(2):
+                sub = os.path.join(d, f"imp{i}")
+                os.makedirs(sub, exist_ok=True)
+                sg.process_site(cursor=None, site_name=gg.SITE, machines={},
+                                telemetry_data=list(tele), coordinates_in_meters=False,
+                                output_dir=sub, output_base_name="imp",
+                                machine_templates=templates, machines_list=machines_list,
+                                sim_time=480)
+                sigs.append(_canon(_read_named(sub, "imp")))
+        self.assertEqual(sigs[0], sigs[1], "import-path export is not deterministic")
+
+
+def _read_named(out_dir, base):
+    import gzip
+    model = json.load(open(os.path.join(out_dir, f"{base}_model.json")))
+    des = json.load(gzip.open(os.path.join(out_dir, f"{base}_des_inputs.json.gz")))
+    ledger = json.load(gzip.open(os.path.join(out_dir, f"{base}_ledger.json.gz")))
+    return {"model": model, "des_inputs": des, "ledger": ledger}
+
+
+@unittest.skipUnless(gg.seed_available(), "DuckDB seed / site not available")
 class TestScheduleReferentialIntegrity(unittest.TestCase):
     def test_schedule_hauler_groups_resolve(self):
         with tempfile.TemporaryDirectory() as d:

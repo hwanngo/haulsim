@@ -4928,9 +4928,12 @@ def process_site(
     if telemetry_data is not None:
         print("  [1/5] Using provided telemetry data...")
         print(f"    Using {len(telemetry_data):,} records")
-        # Extract unique machine IDs from telemetry data
+        # Extract unique machine IDs from telemetry data. Sort them: the import
+        # (provided-telemetry) path inserts these into the machines dict, whose
+        # iteration order drives hauler id/group_id assignment. Without sorting,
+        # set iteration order would make the import-path export nondeterministic.
         if telemetry_data:
-            unique_machine_ids = set(row[0] for row in telemetry_data)
+            unique_machine_ids = sorted(set(row[0] for row in telemetry_data))
             machine_ids = list(unique_machine_ids)
             # Create minimal machine info for machines in telemetry data
             for mid in unique_machine_ids:
