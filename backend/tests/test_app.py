@@ -484,5 +484,47 @@ class TestExportBoolParamRejection(unittest.TestCase):
         self.assertEqual(resp.status_code, 400, resp.text)
 
 
+class TestZoneMaterialsValidation(unittest.TestCase):
+    """G: zone_materials VALUES are validated (unknown material -> 400 before job).
+    KEYS are not validated here (load zones unknown until detection runs)."""
+
+    def setUp(self):
+        app_module.export_status.clear()
+
+    def tearDown(self):
+        app_module.export_status.clear()
+
+    def _post(self, zone_materials):
+        from litestar.testing import TestClient
+
+        class _NoThread:
+            daemon = True
+
+            def start(self):
+                pass
+
+        with mock.patch.object(app_module.threading, "Thread",
+                               side_effect=lambda *a, **kw: _NoThread()):
+            with TestClient(app=app_module.app) as client:
+                return client.post("/api/export", json={
+                    "site_name": "TestSite",
+                    "config": {"material": "copper_ore", "zone_materials": zone_materials},
+                })
+
+    def test_unknown_material_value_returns_400(self):
+        resp = self._post({"1": "unobtainium"})
+        self.assertEqual(resp.status_code, 400, resp.text)
+        self.assertIn("unobtainium", resp.text)
+
+    def test_known_material_values_accepted(self):
+        resp = self._post({"1": "copper_ore", "2": "iron_ore"})
+        self.assertEqual(resp.status_code, 202, resp.text)
+
+    def test_stale_key_is_accepted_at_api_boundary(self):
+        # A key that may not match a detected zone is NOT a 400 (warn+default at runtime).
+        resp = self._post({"9999": "iron_ore"})
+        self.assertEqual(resp.status_code, 202, resp.text)
+
+
 if __name__ == "__main__":
     unittest.main()
