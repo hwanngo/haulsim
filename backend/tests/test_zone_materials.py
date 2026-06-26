@@ -156,5 +156,52 @@ class TestProcessSitePerZone(unittest.TestCase):
         self.assertEqual(lz[lz_ids[1]]["material"], ["iron_ore_2100"])
 
 
+class TestMultiMaterialGolden(unittest.TestCase):
+    def test_multi_material_matches_baseline(self):
+        import tempfile, json
+        import tests.golden.generate_golden as gg
+        with tempfile.TemporaryDirectory() as d:
+            gg.export_to(d, zone_materials=gg.MULTI_ZONE_MATERIALS)
+            out = gg.read_export(d)
+        with open(gg.MULTI_BASELINE_PATH) as f:
+            baseline = json.load(f)
+        self.assertEqual(json.dumps(out, sort_keys=True), json.dumps(baseline, sort_keys=True))
+
+    def test_multi_material_deterministic_3_runs(self):
+        import tempfile, json
+        import tests.golden.generate_golden as gg
+        dumps = []
+        for _ in range(3):
+            with tempfile.TemporaryDirectory() as d:
+                gg.export_to(d, zone_materials=gg.MULTI_ZONE_MATERIALS)
+                dumps.append(json.dumps(gg.read_export(d), sort_keys=True))
+        self.assertEqual(dumps[0], dumps[1])
+        self.assertEqual(dumps[1], dumps[2])
+
+    def test_all_default_map_is_byte_identical_to_no_map(self):
+        import tempfile, json
+        import tests.golden.generate_golden as gg
+        with tempfile.TemporaryDirectory() as d0:
+            gg.export_to(d0)
+            none_dump = json.dumps(gg.read_export(d0), sort_keys=True)
+        # Build an all-default map over the detected zones.
+        base = json.loads(none_dump)
+        all_default = {z["id"]: "copper_ore" for z in base["des_inputs"]["load_zones"]}
+        with tempfile.TemporaryDirectory() as d1:
+            gg.export_to(d1, zone_materials=all_default)
+            map_dump = json.dumps(gg.read_export(d1), sort_keys=True)
+        self.assertEqual(none_dump, map_dump)
+
+    def test_single_material_catalog_is_id_1(self):
+        import tempfile
+        import tests.golden.generate_golden as gg
+        with tempfile.TemporaryDirectory() as d:
+            gg.export_to(d)
+            out = gg.read_export(d)
+        cat = out["des_inputs"]["material_properties"]
+        self.assertEqual(len(cat), 1)
+        self.assertEqual(next(iter(cat.values()))["id"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

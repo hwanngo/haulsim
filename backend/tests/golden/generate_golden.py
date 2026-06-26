@@ -25,6 +25,15 @@ CONFIG = dict(limit=20000, sample_interval=5, simplify_epsilon=5.0,
               max_node_distance=500.0, merge_tolerance=15.0,
               zone_grid_size=10.0, zone_min_stops=20, sim_time=480)
 
+# Multi-material baseline paths and zone assignment.
+# BhpSpence detects 5 load zones with ids [1, 2, 3, 4, 5] (sorted).
+# We assign iron_ore to the second sorted id (2) and leave the rest as the
+# site default (copper_ore).  Using the second zone — not the first — keeps
+# the single-material golden (which covers all zones with copper_ore) cleanly
+# separate: the multi-material fixture has exactly one zone that differs.
+MULTI_BASELINE_PATH = os.path.join(_HERE, "baseline_multi_material.json")
+MULTI_ZONE_MATERIALS = {2: "iron_ore"}
+
 
 def seed_available():
     """True if the DuckDB seed needed for the DB-export path is present."""
@@ -58,6 +67,30 @@ def read_export(out_dir):
     return {"model": model, "des_inputs": des, "ledger": ledger}
 
 
+def generate_multi():
+    """Generate and write the multi-material golden baseline (baseline_multi_material.json)."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        export_to(d, zone_materials=MULTI_ZONE_MATERIALS)
+        docs = read_export(d)
+    content = json.dumps(docs, sort_keys=True, indent=2)
+    with open(MULTI_BASELINE_PATH, "w") as f:
+        f.write(content)
+    print("Written:", MULTI_BASELINE_PATH)
+
+
 if __name__ == "__main__":
-    result = export_to(sys.argv[1] if len(sys.argv) > 1 else os.path.join(_HERE, "baseline"))
-    print("RESULT:", result)
+    import argparse
+    parser = argparse.ArgumentParser(description="Generate golden fixtures.")
+    parser.add_argument("--multi", action="store_true",
+                        help="Generate the multi-material baseline instead of the single-material baseline.")
+    parser.add_argument("output_dir", nargs="?", default=None,
+                        help="Output directory for single-material baseline (default: tests/golden/baseline/).")
+    args = parser.parse_args()
+
+    if args.multi:
+        generate_multi()
+    else:
+        out = args.output_dir or os.path.join(_HERE, "baseline")
+        result = export_to(out)
+        print("RESULT:", result)
