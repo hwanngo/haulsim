@@ -436,5 +436,53 @@ class TestExportNumericParamValidation(unittest.TestCase):
         self.assertEqual(resp.status_code, 202, resp.text)
 
 
+class TestExportBoolParamRejection(unittest.TestCase):
+    """Item 3 (E review): boolean values for numeric export params must be
+    rejected with 400 BEFORE the job starts (Python isinstance(True, int) is
+    True so without this guard True would pass as 1).
+    """
+
+    def setUp(self):
+        # Isolate from prior export_status state (avoid 409 conflicts).
+        app_module.export_status.clear()
+
+    def tearDown(self):
+        app_module.export_status.clear()
+
+    def _post_export(self, config):
+        from litestar.testing import TestClient
+
+        class _NoThread:
+            daemon = True
+
+            def start(self):
+                pass
+
+        with mock.patch.object(app_module.threading, "Thread",
+                               side_effect=lambda *a, **kw: _NoThread()):
+            with TestClient(app=app_module.app) as client:
+                return client.post(
+                    "/api/export",
+                    json={"site_name": "TestSite", "config": config},
+                )
+
+    def test_bool_limit_returns_400(self):
+        """{"config": {"limit": true}} must return 400 (not start a job)."""
+        resp = self._post_export({"limit": True})
+        self.assertEqual(resp.status_code, 400, resp.text)
+
+    def test_bool_sample_interval_returns_400(self):
+        resp = self._post_export({"sample_interval": True})
+        self.assertEqual(resp.status_code, 400, resp.text)
+
+    def test_bool_simplify_epsilon_returns_400(self):
+        resp = self._post_export({"simplify_epsilon": True})
+        self.assertEqual(resp.status_code, 400, resp.text)
+
+    def test_bool_zone_min_stops_returns_400(self):
+        resp = self._post_export({"zone_min_stops": False})
+        self.assertEqual(resp.status_code, 400, resp.text)
+
+
 if __name__ == "__main__":
     unittest.main()

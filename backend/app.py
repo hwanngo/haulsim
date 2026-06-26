@@ -149,7 +149,13 @@ def _validate_export_config(config: dict):
     ]
     for key, cond, msg in checks:
         if key in config:
-            if not cond(config[key]):
+            v = config[key]
+            # bool is a subclass of int in Python (isinstance(True, int) is True),
+            # so reject booleans explicitly before the numeric checks would pass
+            # True/False through as 1/0.
+            if isinstance(v, bool):
+                return False, _json({"error": f"Invalid config: {key} must not be a boolean"}, 400)
+            if not cond(v):
                 return False, _json({"error": f"Invalid config: {msg}"}, 400)
     return True, None
 
