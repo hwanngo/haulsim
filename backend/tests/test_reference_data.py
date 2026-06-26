@@ -78,5 +78,53 @@ class TestCatalogHelpers(unittest.TestCase):
         self.assertEqual(entry["id"], 1)
 
 
+class TestDesInputsCoherence(unittest.TestCase):
+    """Referential integrity across material_properties, zone refs, schedule items."""
+
+    def _minimal_model(self):
+        return {
+            "nodes": [], "roads": [],
+            "load_zones": [{"id": 1, "name": "LZ1"}],
+            "dump_zones": [{"id": 1, "name": "DZ1"}],
+        }
+
+    def test_catalog_single_entry_for_chosen_material(self):
+        des = sg.create_des_inputs(
+            self._minimal_model(), machines={}, site_name="S",
+            material="copper_ore", density=1600.0,
+        )
+        catalog = des["material_properties"]
+        self.assertEqual(list(catalog.keys()), ["copper_ore_1600"])
+        self.assertNotIn("Waste_1800", catalog)
+
+    def test_load_zone_refs_resolve_to_catalog_key(self):
+        des = sg.create_des_inputs(
+            self._minimal_model(), machines={}, site_name="S",
+            material="copper_ore", density=1600.0,
+        )
+        catalog_keys = set(des["material_properties"].keys())
+        # locate load zones wherever they live in des_inputs and assert refs valid
+        refs = _collect_zone_material_refs(des)
+        self.assertTrue(refs, "expected at least one load-zone material ref")
+        for ref in refs:
+            self.assertIn(ref, catalog_keys)
+
+
+def _collect_zone_material_refs(des):
+    """Walk des_inputs for load-zone 'material' ref lists."""
+    found = []
+    def walk(o):
+        if isinstance(o, dict):
+            if isinstance(o.get("material"), list):
+                found.extend(o["material"])
+            for v in o.values():
+                walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+    walk(des)
+    return found
+
+
 if __name__ == "__main__":
     unittest.main()

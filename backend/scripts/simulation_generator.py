@@ -3978,6 +3978,8 @@ def _create_des_operations(
     coordinates_in_meters: bool = False,
     machine_id_to_hauler_group: Dict[int, int] = None,
     model_routes: List[Dict] = None,
+    material: str = DEFAULT_MATERIAL,
+    density: float = DEFAULT_MATERIAL_DENSITY,
 ) -> Dict:
     """
     Create operations structure for DES inputs.
@@ -4053,8 +4055,8 @@ def _create_des_operations(
                 "dump_zone": dz_name,
                 "route": route_name,
                 "auto_generate_route": True,
-                "material": "Ore",
-                "density": DEFAULT_MATERIAL_DENSITY,
+                "material": material,
+                "density": density,
                 "num_of_hauler": num_haulers,
                 "assigned_machine_type": "Hauler",
                 "multiple_routes": False,
@@ -4093,6 +4095,8 @@ def create_des_inputs(
     machine_templates: Optional[Dict[str, Any]] = None,
     telemetry_data: Optional[List[Tuple]] = None,
     coordinates_in_meters: bool = False,
+    material: str = DEFAULT_MATERIAL,
+    density: Optional[float] = None,
 ) -> Dict:
     """
     Create DES Inputs structure from model and machine data.
@@ -4110,6 +4114,10 @@ def create_des_inputs(
     Returns:
         DES Inputs dictionary
     """
+    if density is None:
+        density = resolve_material_density(material)
+    _catalog_key = material_catalog_key(material, density)
+
     nodes = model.get("nodes", [])
     roads = model.get("roads", [])
     load_zones = model.get("load_zones", [])
@@ -4121,7 +4129,7 @@ def create_des_inputs(
         des_zone = {
             "id": zone["id"],
             "name": zone["name"],
-            "material": ["Ore_1700"],
+            "material": [_catalog_key],
             "terminal_zone": False,
             # L2: "spots" is unconditionally overwritten below (zone-road
             # generation) with the correct entry/spotting/exit road ids, so the
@@ -4679,10 +4687,7 @@ def create_des_inputs(
             "hauler_specs": hauler_specs,
             "loader_specs": loader_specs,
         },
-        "material_properties": {
-            "Ore_1700": {"id": 1, "material": "Ore", "density": 1700},
-            "Waste_1800": {"id": 2, "material": "Waste", "density": 1800},
-        },
+        "material_properties": build_material_properties(material, density),
         "map_id": 1,
         "map_translate": {"total_northing": 0, "total_easting": 0, "total_elevation": 0, "total_angle": 0},
         "default_powernode_priorities": {"loaders": 0, "trolleys": 2, "chargers": 1, "crushers": 0},
@@ -4797,6 +4802,8 @@ def create_des_inputs(
             telemetry_data=telemetry_data,
             coordinates_in_meters=coordinates_in_meters,
             model_routes=model.get("routes", []),
+            material=material,
+            density=density,
         ),
         "override_parameters": {},
         "intersections": [],
