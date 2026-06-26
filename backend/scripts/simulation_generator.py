@@ -74,6 +74,12 @@ from backend.scripts.simgen.geometry import *  # noqa: F401, F403
 from backend.scripts.simgen.roads import *  # noqa: F401, F403
 
 
+# NOTE: deliberately kept in the facade (not simgen/roads.py). A test patches
+# `sg._warn_coordinate_magnitude` and calls `sg.create_roads_from_trajectories`;
+# both must share this module's namespace for the patch to intercept the call.
+# Moving it into roads.py would silently break that mock contract. See
+# .superpowers/sdd/task-decompose-report.md. roads.py owns graph manipulation
+# (merge/split); this function builds the initial graph from raw trajectories.
 def create_roads_from_trajectories(
     telemetry_data: List[Tuple],
     simplify_epsilon: float = 10.0,
