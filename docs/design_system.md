@@ -34,7 +34,7 @@ colors:
   on-surface: "#000000"
   border: "#E5E7EB"
   border-strong: "#B18D00"
-  muted: "#6B7280"
+  muted: "#5F6675"
   overlay: "#0000004D"
 typography:
   headline-display:
@@ -167,7 +167,7 @@ components:
 - **Neutral / Surface (#FFFFFF):** The dominant canvas color across the page, cards, form fields, and footer-adjacent surfaces. It keeps the experience open and legible.
 - **Border (#E5E7EB):** A subtle cool gray used for card and field outlines, separating controls without heavy visual weight.
 - **Border Strong (#B18D00):** A deeper yellow-brown accent that supports the primary yellow button border and adds a slightly mechanical finish.
-- **Muted (#6B7280):** A supporting gray for less prominent text or helper content where needed.
+- **Muted (#5F6675):** A supporting gray for less prominent text or helper content where needed. The value was darkened from the spec's original #6B7280 to clear WCAG AA contrast (4.5:1) against the #f4f4f4 page background.
 - **Overlay (#0000004D):** A soft translucent black shadow/overlay tone that helps depth without introducing rich elevation effects.
 
 ## 3. Typography
@@ -203,6 +203,8 @@ Cards should use `card` as a clean white container with a subtle border and 16px
 Inputs and selects should feel simple and utilitarian: white backgrounds, thin gray borders, modest padding, and compact rounded corners. Labels should sit close to fields and remain bold enough to scan quickly, but not overpower the values. Dropdown arrows should be understated and monochrome.
 
 Lists and footer navigation should be treated as terse utility navigation, with small uppercase or compact labels and tight horizontal spacing. Cookie notices should prioritize readability over polish, using body-sized text and clearly differentiated actions. Keep any additional controls consistent with the same border-first, low-chrome approach.
+
+The AMT Cycle Workbench implements three panel-level components. `ImportButton` (`frontend/src/components/ImportButton.tsx`) is a drag-and-drop ZIP uploader with SSE progress tracking. `ExportPanel` (`frontend/src/components/ExportPanel.tsx`) drives the database-to-simulation export flow: site and material pickers, export-type selection, collapsible advanced settings, SSE progress, and — once an export completes and load zones are detected — a collapsible per-zone material section that lets users override the site-wide material per load zone. Both panels share `ExportToggle` (`frontend/src/components/ExportToggle.tsx`), a reusable CAT-styled switch row extracted to remove duplication: it renders a labelled card with a visual toggle, using `cat.yellow` for the checked state and `cat.yellowEdge` for the border accent.
 
 ## 8. Do's and Don'ts
 
