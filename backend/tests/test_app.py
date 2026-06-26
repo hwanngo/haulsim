@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.normpath(os.path.join(BACKEND_DIR, "..")))
 
 import app as app_module  # noqa: E402
 import backend.api.exports as exports_module  # noqa: E402
+import backend.api.imports as imports_module  # noqa: E402
 import backend.api.jobs as jobs_module  # noqa: E402
 
 
@@ -70,23 +71,23 @@ class TestC1ConnectionClosed(unittest.TestCase):
         cur = FakeCursor(raise_on_execute=True)
         conn = FakeConnection(cursor=cur)
 
-        with mock.patch.object(app_module, "get_connection", return_value=conn):
+        with mock.patch.object(imports_module, "get_connection", return_value=conn):
             # An IP set is required to reach cursor.execute().
             telemetry = [("10.0.0.1", 100, 1.0, 2.0)]
             with mock.patch.object(
-                app_module, "convert_imported_records_to_telemetry",
+                imports_module, "convert_imported_records_to_telemetry",
                 return_value=telemetry,
             ), mock.patch.object(
-                app_module, "extract_zones_from_import",
+                imports_module, "extract_zones_from_import",
                 return_value=([], []),
             ), mock.patch.object(
-                app_module, "load_machine_templates", return_value={},
+                imports_module, "load_machine_templates", return_value={},
             ), mock.patch.object(
-                app_module, "load_machines_list", return_value={},
+                imports_module, "load_machines_list", return_value={},
             ), mock.patch.object(
-                app_module, "process_site", return_value=None,
+                imports_module, "process_site", return_value=None,
             ):
-                app_module.process_import_and_export(
+                imports_module.process_import_and_export(
                     site_name="S",
                     parse_result={},
                     records=[],
@@ -106,21 +107,21 @@ class TestM5DbUnavailable(unittest.TestCase):
         def fake_set_import_status(name, status, *a, **k):
             captured.setdefault("statuses", []).append(status)
 
-        with mock.patch.object(app_module, "get_connection", return_value=None), \
+        with mock.patch.object(imports_module, "get_connection", return_value=None), \
                 mock.patch.object(
-                    app_module, "convert_imported_records_to_telemetry",
+                    imports_module, "convert_imported_records_to_telemetry",
                     return_value=[("10.0.0.1", 100, 1.0, 2.0)],
                 ), \
                 mock.patch.object(
-                    app_module, "extract_zones_from_import",
+                    imports_module, "extract_zones_from_import",
                     return_value=([], []),
                 ), \
                 mock.patch.object(
-                    app_module, "set_import_status",
+                    imports_module, "set_import_status",
                     side_effect=fake_set_import_status,
                 ), \
-                mock.patch.object(app_module, "process_site") as mock_process:
-            app_module.process_import_and_export(
+                mock.patch.object(imports_module, "process_site") as mock_process:
+            imports_module.process_import_and_export(
                 site_name="S",
                 parse_result={},
                 records=[],
@@ -161,17 +162,17 @@ class TestM1SecureFilename(unittest.TestCase):
             zf.writestr("f0.dat", b"x")
         buf.seek(0)
 
-        with mock.patch.object(app_module, "parse_gateway_files",
+        with mock.patch.object(imports_module, "parse_gateway_files",
                                return_value={"ok": True}), \
-                mock.patch.object(app_module, "process_parser_output",
+                mock.patch.object(imports_module, "process_parser_output",
                                   return_value=[{"a": 1}]), \
-                mock.patch.object(app_module.threading, "Thread",
+                mock.patch.object(imports_module.threading, "Thread",
                                   side_effect=fake_thread), \
-                mock.patch.object(app_module.os.path, "exists",
+                mock.patch.object(imports_module.os.path, "exists",
                                   return_value=True):
             with TestClient(app=app_module.app) as client:
                 resp = client.post(
-                    "/api/import",
+                    "/api/imports",
                     data={
                         "output_base_name": "../../../etc/passwd",
                         "export": "true",
