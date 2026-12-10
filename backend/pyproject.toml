@@ -10,7 +10,9 @@ dependencies = [
     "numpy",
     "shapely",
     "tqdm",
-    "duckdb>=1.5.4",
+    # Upper bound is load-bearing: a .duckdb file written by a NEW major cannot be read
+    # by an older one, and db/generate_seed.py writes the file this reads. Bump both together.
+    "duckdb>=2.0.1,<3",
     "msgspec>=0.21.1",
     "polars>=1.42.0",
     "litestar>=2.24.0",

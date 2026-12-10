@@ -12,7 +12,10 @@ Run with: uv run --script db/generate_seed.py
 """
 # /// script
 # requires-python = ">=3.14"
-# dependencies = ["duckdb>=1.0"]
+# dependencies = ["duckdb>=2.0.1,<3"]
+# # Keep this major in step with backend/pyproject.toml: an inline script has no lockfile,
+# # so an unbounded range silently resolves to the newest major, and the .duckdb file it
+# # writes then becomes unreadable to the backend (DuckDB storage compat is one-way).
 # ///
 import os
 import random
