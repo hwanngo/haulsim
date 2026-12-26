@@ -1,3 +1,5 @@
+<img src="frontend/public/favicon.svg" alt="HaulSim logo" width="96" height="96">
+
 # HaulSim - AMT Cycle Workbench
 
 > **Status: Proof of Concept.** This is a working PoC that demonstrates the full
