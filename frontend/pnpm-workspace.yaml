@@ -7,9 +7,13 @@ overrides:
   # Host confusion. Pulled in by ajv.
   # GHSA-7p8r-x3mc-p8w7 (CVE-2026-18446), GHSA-4c8g-83qw-93j6 (CVE-2026-13676),
   # GHSA-v2hh-gcrm-f6hx (CVE-2026-16221)
-  fast-uri@^3.0.1: ^3.1.5
+  fast-uri@^3.0.1: ^3.1.9
   # GHSA-3jxr-9vmj-r5cp (CVE-2026-13149) — DoS via exponential-time expansion.
   # The advisory covers two release lines, and minimatch pulls in both:
   # minimatch@10.x declares ^5.0.5, minimatch@5.x declares ^2.0.1.
-  brace-expansion@^5.0.5: ^5.0.7
-  brace-expansion@^2.0.1: ^2.1.2
+  brace-expansion@^5.0.5: ^5.0.12
+  brace-expansion@^2.0.1: ^2.1.7
+  # DoS in brace and pattern handling. Fixed only in the 11.x line.
+  minimatch@>=7.0.0 <11.0.8: '>=11.0.8 <12'
+  # Fixed only in the 14.x line; workbox-build still declares an older major.
+  glob@>=9.0.0 <14.0.6: '>=14.0.6 <15'
